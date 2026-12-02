@@ -43,7 +43,7 @@ Präsentation der Hausübung aus Termin 05 (**Stufe 1: Basisaufgabe** + **Stufe 
 </div>
 <div class="two">
 
-#### Stufe 2 – Track B: Arcade Claw Machine (Game)
+#### Stufe 2 – Track B: 3D Arcade Claw Crane (Game)
 - **Szenengraph:** Jahrmarkt-Greifautomat mit Portalbrücke, Seilwinde & 3-Finger-Greifer.
 - **Interaktion:** Tastatursteuerung, Orbit-Kamera inkl. Panning & 3D-Kollisionsprüfung.
 - **Stresstest:** Physikalischer Kollisions-Snap & Achs-Hierarchie beim Ablegen prüfen.
@@ -57,16 +57,16 @@ Präsentation der Hausübung aus Termin 05 (**Stufe 1: Basisaufgabe** + **Stufe 
 
 <!-- _class: recap -->
 
-### Rückblick & Brücke: Wo stehen wir in der Vorlesung?
+### Kontext & Einordnung: Von der Visualisierung zur parallelen Rechenpipeline
 
 <div class="columns top">
-<div class="three">
+<div class="two">
 
-In **Termin 02 bis 05** haben wir leistungsfähige 2D- und 3D-Oberflächen gebaut – warum bildet **Termin 06** heute das architektonische Scharnier zur zweiten Semesterhälfte?
+In **T02 bis T05** bauten wir 2D-/3D-Oberflächen – warum ist **T06** heute das Scharnier zur 2. Hälfte?
 
-- **Bisheriges Budget (T02–T05):** Solange Physik und Rendering gemeinsam im **WPF UI-Thread** laufen, bleiben bei $60\,\text{FPS}$ nur **$16{,}6\,\text{ms}$ pro Frame**.
-- **Engpass ab T07–T10:** Große Gleichungssysteme (Finite-Elemente-Statik, FEM), Differentialgleichungen (DGL) oder diskrete Ereignis-Läufe (Discrete Event Simulation, DES) dauern Sekunden $\implies$ **UI friert ein**, 15 von 16 Kernen langweilen sich!
-- **Lösung heute:** Saubere Trennung von **UI-Dispatcher** und **Worker-Threads** (`Task.Run`, `IProgress`, `Parallel.For`).
+- **Bisheriges Budget (T02–T05):** Laufen Physik & Rendering im **WPF UI-Thread**, bleiben bei $60\,\text{FPS}$ nur **$16{,}6\,\text{ms}$**.
+- **Engpass ab T07–T10:** FEM, Differentialgleichungen (DGL) und DES dauern Sekunden $\implies$ **UI friert ein**!
+- **Lösung heute:** **UI-Dispatcher** und **Worker-Threads** trennen (`Task.Run`, `IProgress`, `Parallel.For`).
 
 </div>
 <div class="two">
@@ -145,7 +145,7 @@ $$S(p) = \frac{T_1}{T_p}$$
 
 - $T_1$: Ausführungszeit auf $1$ CPU-Kern $[\mathrm{s}]$
 - $T_p$: Ausführungszeit auf $p$ CPU-Kernen $[\mathrm{s}]$ ($p \in \mathbb{N}^+$)
-- **Idealer Speedup (linear):** $S(p) = p$
+- **Idealer Speedup (linear):** $S(p) = p$ (ohne Synchronisations- oder Thread-Overhead)
 
 </div>
 <div class="one">
@@ -169,7 +169,7 @@ $$E(p) = \frac{S(p)}{p} = \frac{T_1}{p \cdot T_p} \le 1 \quad (100\,\%)$$
 
 <!-- _class: activity -->
 
-### Mitmach-Frage (2 Min.): Wie weit skaliert ein Supercomputer?
+### Frage: Wie weit skaliert ein Supercomputer (Amdahl)?
 
 Angenommen, **$95\,\%$** einer Simulation lassen sich ideal parallelisieren – aber **$5\,\%$** (z. B. Initialisierung und Ergebnis-Zusammenführung) laufen streng seriell auf einem Kern.
 
@@ -382,7 +382,7 @@ Eine **Race Condition** (Wettlaufsituation) tritt auf, wenn mehrere Threads glei
 
 <!-- _class: activity -->
 
-### Predict the Output (2 Min.): Was gibt `counter` aus?
+### Frage: Was gibt `counter` nach paralleler Ausführung aus?
 
 Betrachten Sie diese kurze parallele Schleife auf einem 8-Kern-Rechner:
 
@@ -468,7 +468,7 @@ Console.WriteLine(counter);
 
 ### Blick unter die Haube: False Sharing & Thread-lokale Reduktion
 
-Schreiben zwei Kerne in dieselbe **64-Byte-Cache-Line** (`localSum[0]`/`[1]`), bremst Cache-Ping-Pong $\to$ `local` + `Interlocked.Add(ref totalCount, local)`!
+Schreiben zwei Kerne in dieselbe **64-Byte-Cache-Line** (`localSum[0]`/`[1]`), bremst Cache-Ping-Pong $\to$ `local` + `Interlocked.Add(ref totalCount, local)` ([Anhang A](./Folien_Anhang_A_TPL_und_Hardware_Details.md))!
 
 ![](./Diagramme/False_Sharing_und_Reduktion.svg)
 
@@ -482,27 +482,30 @@ Wenn Partikel oder Agenten in einem Zeitschritt die Positionen anderer Agenten *
 <div class="one">
 
 **Das Prinzip (Read/Write-Trennung):**
-- Zwei getrennte Puffer: `StateCurrent[]` *(nur lesen)* und `StateNext[]` *(nur `StateNext[i]` schreiben)*.
-- Jeder Thread `i` schreibt exklusiv in seinen eigenen Ziel-Slot `i` $\implies$ **0 Locks, 0 False Sharing bei Schreibzugriffen!**
-- Erst *nach* `Parallel.For` werden die Referenzen getauscht (`Swap`).
+- Zwei getrennte Puffer: `StateCurrent[]` *(nur lesen)* und `StateNext[]` *(nur schreiben)*.
+- Jeder Thread `i` schreibt exklusiv mit `opts` in `StateNext[i]` $\implies$ **0 Locks, 0 False Sharing!**
+- Nach `Parallel.For` werden die Referenzen in $\mathcal{O}(1)$ getauscht (`Swap`).
 
 </div>
 <div class="one">
 
 ```csharp
-// Innerhalb Parallel.For: strikt getrennt!
+var opts = new ParallelOptions();
+// 1. Parallele Berechnung (strikt getrennt)
 Parallel.For(0, count, opts, i =>
 {
     var p = StateCurrent[i]; // nur lesen
     StateNext[i] = Integrate(p, StateCurrent);
 });
 
-// Nach dem Schritt: O(1)-Referenztausch
+// 2. Nach dem Schritt: O(1)-Referenztausch
 (StateCurrent, StateNext) = (StateNext, StateCurrent);
 ```
 
 </div>
 </div>
+
+> **Tausch-Prinzip:** Lesen aus `StateCurrent[]` und Schreiben in `StateNext[]` bleiben innerhalb jedes Zeitschritts strikt getrennt.
 
 ---
 
@@ -552,7 +555,7 @@ WPF-Anwendungen basieren auf einem **Single-Threaded Apartment (STA)**:
 **Symptome des UI-Freeze:**
 - Fenster reagiert nicht mehr ("Keine Rückmeldung")
 - Animationen und Fortschrittsbalken frieren ein
-- Abbruch über die GUI unmöglich
+- Abbruch über die GUI unmöglich (auch kein Tooltip/Scrollen)
 
 </div>
 <div class="one">
@@ -576,10 +579,12 @@ Mit `async`/`await` und `Task.Run` wird das Simulationsergebnis (`res`) im Hinte
 
 **Blockierend (UI friert ein):**
 ```csharp
-private void Start_Click(
-    object sender, RoutedEventArgs e)
+private void Start_Click(object sender, RoutedEventArgs e)
 {
-    // Blockiert UI-Thread!
+    // Blockiert UI-Thread komplett!
+    // Keine Maus-/Tastatur-Events mehr
+    // Fortschrittsbalken steht still
+    // Abbruch-Button bleibt tot
     var res = RunSimulation();
     ResultText.Text = $"Wert: {res}";
 }
@@ -590,16 +595,14 @@ private void Start_Click(
 
 **Asynchron (UI bleibt reaktiv):**
 ```csharp
-private async void Start_Click(
-    object sender, RoutedEventArgs e)
+private async void Start_Click(object sender, RoutedEventArgs e)
 {
     StartBtn.IsEnabled = false;
 
     // Auf ThreadPool auslagern
-    var res = await Task.Run(
-        () => RunSimulation());
+    var res = await Task.Run(() => RunSimulation());
 
-    // Rückkehr auf UI-Thread!
+    // Automatisch zurück auf UI-Thread
     ResultText.Text = $"Wert: {res}";
     StartBtn.IsEnabled = true;
 }
@@ -635,7 +638,7 @@ Die Entkopplung von Simulation und Benutzeroberfläche erfordert eine klare Thre
 
 <!-- _class: activity -->
 
-### Bug-Hunt im Plenum (2 Min.): Finde die 2 Fehler!
+### Aufgabe: Zwei Synchronisationsfehler im WPF-Worker finden
 
 Ein Team schreibt für seine WPF-Simulation diesen Hintergrund-Worker – **welche 2 kritischen Bugs** stecken in diesen Zeilen?
 
@@ -754,9 +757,10 @@ Lange Simulationen müssen vom Benutzer vorzeitig gestoppt werden können:
 <div class="one">
 
 **Rolle der `CancellationTokenSource`**
-- Wird im UI-Thread erzeugt und verwaltet.
-- `cts.Cancel()` signalisiert allen assoziierten Tokens den Abbruchwunsch.
-- Kann bei Bedarf auch ein Zeitlimit definieren (`CancelAfter(timeout)`).
+- Wird im UI-Thread erzeugt & verwaltet.
+- `cts.Cancel()` signalisiert allen Tokens den Abbruchwunsch.
+- Optionales Zeitlimit (`CancelAfter(timeout)`).
+- Verbindet den Stop-Button der GUI direkt mit dem Worker.
 
 </div>
 <div class="one">
@@ -783,15 +787,13 @@ Lange Simulationen müssen vom Benutzer vorzeitig gestoppt werden können:
 **UI-Ereignisbehandlung & Abbruch:**
 ```csharp
 private CancellationTokenSource _cts;
-
 private async void Start_Click(object s, RoutedEventArgs e)
 {
     _cts = new CancellationTokenSource();
     CancelBtn.IsEnabled = true;
-    try
-    {
+    try {
         await Task.Run(() => Simulate(_cts.Token), _cts.Token);
-        Status.Text = "Fertiggestellt.";
+        Status.Text = "Fertig.";
     }
     catch (OperationCanceledException) { Status.Text = "Abbruch."; }
     finally { CancelBtn.IsEnabled = false; }
@@ -820,7 +822,7 @@ public void Simulate(CancellationToken token)
 </div>
 </div>
 
-> **Aufräumen im `finally`-Block:** `CancelBtn.IsEnabled = false` setzen und `_cts?.Dispose()` aufrufen; in `Parallel.For` per `ParallelOptions` weitergeben.
+> **Aufräumen im `finally`-Block:** `CancelBtn.IsEnabled = false` & `_cts?.Dispose()`; in `Parallel.For` via `ParallelOptions` durchreichen.
 
 ---
 
@@ -834,6 +836,29 @@ public void Simulate(CancellationToken token)
 - **`ConcurrentBag<T>`** bietet eine threadsichere Lösung zum Sammeln paralleler Simulationsergebnisse.
 - Zufallszahlengeneratoren (`System.Random`) müssen strikt thread-lokal und mit individuellem Seed betrieben werden, um Korruption zu vermeiden und Reproduzierbarkeit zu wahren.
 - In **WPF-Anwendungen** entkoppelt `await Task.Run(...)` die Simulation vom UI-Thread; **`IProgress<T>`** garantiert thread-sichere Zwischenstände und **`CancellationToken`** ermöglicht den kontrollierten Benutzerabbruch.
+
+---
+
+<!-- _class: appendix -->
+
+### Vertiefung im Selbststudium: Anhang A (TPL-Interna & Hardware)
+
+Für alle, die unter die Haube von **`.NET`-ThreadPool und CPU-Hardware** schauen wollen ([Anhang A](./Folien_Anhang_A_TPL_und_Hardware_Details.md)):
+
+<div class="columns">
+<div class="two">
+
+- **Cache-Kohärenz (MESI):** Warum 64-Byte-Cache-Lines zu Ping-Pong führen – und wie `[StructLayout(Size = 64)]` sowie `localInit`/`localFinally` das verhindern.
+- **TPL-Interna:** Lokale **Last-In-First-Out-Queues (LIFO)**, *Work-Stealing*, adaptives *Hill-Climbing* und `Partitioner.Create` für ungleichmäßige Lasten.
+- **Lock-freie Atomics & Backpressure:** `Interlocked.CompareExchange` (CAS) für Gleitkommawerte und `Channel<T>` mit `DropOldest` als Telemetrie-Brücke.
+
+</div>
+<div class="two">
+
+![](./Diagramme/TPL_Work_Stealing_und_Channel.svg)
+
+</div>
+</div>
 
 ---
 

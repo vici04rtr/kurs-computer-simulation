@@ -57,18 +57,18 @@ Präsentation der Hausübung aus Termin 01 (**Stufe 1: Basisaufgabe** + **Stufe 
 
 <!-- _class: recap -->
 
-### Rückblick & Brücke: Wo stehen wir in der Vorlesung?
+### Kontext & Einordnung: Vom Zahlenvektor zum interaktiven 2D-Zustandsfeld
 
 <div class="columns top">
-<div class="three">
+<div class="two">
 
-In **Termin 01** genügten skalare Zustände ($x(t), T(t)$) – warum reicht das für reale Bauteile oft nicht?
+In **Termin 01** genügten skalare Zustände ($x(t), T(t)$) – warum reicht das für Bauteile oft nicht?
 
-- **Rückblick T01:** Konzentrierte Parameter genügen nur, solange ein Bauteil überall denselben Zustand hat.
-- **Engpass heute:** Ein $500 \times 500$-Kühlkörper hat **$250\,000$ gekoppelte Temperaturen** $T(x, y, t)$ pro Zeitschritt.
-- **Lösung (1. Grafik-Säule):** Hardwarenaher Zugriff auf 32-Bit-Pixelraster (`WriteableBitmap`) mit $\ge 60\,\text{FPS}$ für 2D-FDM-Felder.
+- **Rückblick T01:** Konzentrierte Parameter gelten nur bei homogenem Zustand im gesamten Bauteil.
+- **Engpass heute:** Ein $500 \times 500$-Kühlkörper hat **$250\,000$ Temperaturen** $T(x, y, t)$ pro Schritt.
+- **Lösung (1. Säule):** Direkter 32-Bit-Pixelzugriff (`WriteableBitmap`) bei $\ge 60\,\text{FPS}$ für 2D-FDM.
 
-> **Lernziel heute:** Verstehen, wie 2D-Felder im RAM liegen, über `uint*` allokationsfrei gezeichnet werden und warum $s \le 0{,}25$ gilt.
+> **Lernziel heute:** RAM-Layout, allokationsfreie `uint*`-Zeichnung und Stabilitätsgrenze $s \le 0{,}25$ verstehen.
 
 </div>
 <div class="two">
@@ -118,6 +118,9 @@ Ein **Rasterbild** ist eine zweidimensionale Matrix aus diskreten Bildpunkten (*
 | Farbtiefe | 32 Bit (4 Bytes) |
 | Format | `Bgra32` |
 | Kanäle | Blue, Green, Red, Alpha |
+| Stride | $W \cdot 4\,\text{Bytes}$ (+ Padding) |
+
+> **Praxis:** Ein $500 \times 500$-Feld belegt genau $1\,\mathrm{MB}$ RAM.
 
 </div>
 </div>
@@ -129,7 +132,7 @@ Ein **Rasterbild** ist eine zweidimensionale Matrix aus diskreten Bildpunkten (*
 <div class="columns">
 <div class="three">
 
-In modernen Grafiktreibern ist das **32-Bit BGRA-Format** der Standard für maximale Geschwindigkeit:
+Das **32-Bit BGRA-Format** ist der Standard moderner Grafiktreiber:
 
 - **B (Blau), G (Grün), R (Rot):** Je 1 Byte ($0 \dots 255$) für die Farbintensität.
 - **A (Alpha):** 1 Byte ($0 = \text{transparent}, 255 = \text{deckend}$).
@@ -138,6 +141,8 @@ In modernen Grafiktreibern ist das **32-Bit BGRA-Format** der Standard für maxi
   - Als vorzeichenloser 32-Bit-Integer (`uint`):
     $$\text{Pixel}_{\text{uint}} = (\text{A} \ll 24) \mid (\text{R} \ll 16) \mid (\text{G} \ll 8) \mid \text{B}$$
   - Wert `0xFFFF0000` entspricht voll deckendem Reinrot.
+
+> **Praxis:** Bit-Shifting vermeidet Objekt-Allokationen und schreibt Millionen Pixel pro Sekunde direkt als `uint`.
 
 </div>
 <div class="one">
@@ -171,6 +176,8 @@ Ein 2D-Rasterbild existiert im Arbeitsspeicher als **kontinuierlicher 1D-Byte-Bl
 </div>
 
 ---
+
+### Speicherlayout: 2D-Rasterbild $\to$ 1D-BackBuffer im RAM
 
 ![](./Diagramme/Speicherlayout_Stride.svg)
 
@@ -240,6 +247,8 @@ Ein einziges XAML-Element:
 Kombiniert mit einer einzigen
 **`WriteableBitmap`**, in die Millionen Bildpunkte direkt in den Back-Buffer gerendert werden!
 
+> **Ergebnis:** Konstante $O(1)$-UI-Last im Visual Tree unabhängig von der Pixelanzahl ($\ge 60\,\text{FPS}$).
+
 </div>
 </div>
 
@@ -250,14 +259,16 @@ Kombiniert mit einer einzigen
 <div class="columns">
 <div class="three">
 
-`WriteableBitmap` (aus `System.Windows.Media.Imaging`) kapselt zwei Pufferbereiche:
+`WriteableBitmap` kapselt zwei getrennte Pufferbereiche:
 
-1. **BackBuffer (im RAM):**
-   - Ein nativer Speicherbereich, auf den unser Simulationscode direkt über einen Speicherzeiger (`IntPtr` / `byte*`) zugreifen kann.
-2. **FrontBuffer (DirectX / GPU):**
-   - Der Puffer, der von der MilCore-Render-Engine von WPF zur Darstellung über die Grafikkarte genutzt wird.
+1. **BackBuffer (RAM):**
+   - Nativer Speicherbereich für direkten Zeigerzugriff (`IntPtr` / `byte*`) aus unserem C#-Code.
+2. **FrontBuffer (GPU):**
+   - Der Darstellungs-Puffer der WPF-MilCore-Engine über die Grafikkarte.
 3. **Synchronisation:**
-   - Der Transfer vom BackBuffer zum FrontBuffer erfolgt nur, wenn Änderungen explizit über `AddDirtyRect()` gemeldet werden.
+   - Der Transfer vom Back- zum FrontBuffer erfolgt erst, wenn Änderungen explizit über `AddDirtyRect()` gemeldet werden.
+
+> **Wichtig:** Ohne `AddDirtyRect()` zwischen `Lock()` und `Unlock()` bleibt die Anzeige unverändert!
 
 </div>
 <div class="one">
@@ -271,7 +282,7 @@ Kombiniert mit einer einzigen
 
 ### Einbindung in XAML & Initialisierung im Code-Behind
 
-Die `WriteableBitmap` wird **einmalig beim Start** angelegt und an ein einziges `<Image>`-Element gebunden; im Render-Loop wird nur noch ihr Speicherpuffer aktualisiert:
+Die `WriteableBitmap` wird beim Start einmalig angelegt und an ein `<Image>`-Element gebunden:
 
 <div class="columns">
 <div class="one">
@@ -295,19 +306,19 @@ _bitmap = new WriteableBitmap(
     PixelFormats.Bgra32, null);
 SimulationImage.Source = _bitmap;
 ```
-- `96.0, 96.0` setzt die Standard-WPF-DPI; `null` bedeutet keine Farbpalette nötig (`Bgra32`).
-- Einmalig beim Start allokieren – danach nur noch den `BackBuffer` überschreiben!
+- `96.0, 96.0` setzt Standard-DPI; `null` bedeutet keine Farbpalette (`Bgra32`).
+- Einmalig allokieren – danach nur noch den `BackBuffer` überschreiben!
 
 </div>
 </div>
 
-> **Praxis-Tipp:** Für das periodische Neuzeichnen koppeln wir den Simulations- und Render-Loop per `CompositionTarget.Rendering` oder `DispatcherTimer` an den UI-Thread.
+> **Praxis-Tipp:** Für das periodische Neuzeichnen koppeln wir den Loop per `CompositionTarget.Rendering` oder `DispatcherTimer` an den UI-Thread.
 
 ---
 
 <!-- _class: activity -->
 
-### Mitmach-Impuls (3 Min.): Byte-Offset & Cache-Lokalität
+### Aufgabe: Byte-Offset & Cache-Lokalität bestimmen
 
 Gegeben sei eine `WriteableBitmap` im Format `Bgra32` mit folgenden Speicher-Parametern:
 
@@ -377,6 +388,8 @@ finally
 }
 ```
 
+- **`Lock()` / `Unlock()`:** Exklusiver Zugriff auf `BackBuffer` (`BackBufferStride`) & `AddDirtyRect(...)`.
+
 > **Wichtig:** `try / finally` stellt sicher, dass `Unlock()` auch bei Fehlern immer ausgeführt wird.
 
 ---
@@ -404,6 +417,8 @@ private unsafe void UpdatePixelData(IntPtr pBuf, int stride, int w, int h)
     }
 }
 ```
+
+- **Adressierung:** `y * stride` (Padding) + `x * 4` (`B, G, R, A`).
 
 </div>
 <div class="one">
@@ -440,14 +455,14 @@ private unsafe void UpdatePixelFast(
 }
 ```
 
-- **Vorteil:** Verdoppelt bis vervierfacht die Speicherbandbreite durch 32-Bit-Wort-Befehle!
+- **Vorteil:** `stride / 4` & `0xAARRGGBB` verdoppeln–vervierfachen die Speicherbandbreite per 32-Bit-Write!
 
 ---
 
 ### Paralleles Rendern mit `Parallel.For` (Vorschau Kapitel 6)
 
 <div class="columns">
-<div class="two">
+<div class="three">
 
 ```csharp
 private unsafe void RenderParallel(IntPtr pBackBuffer, int stride, int w, int h)
@@ -466,11 +481,15 @@ private unsafe void RenderParallel(IntPtr pBackBuffer, int stride, int w, int h)
 }
 ```
 
-</div>
-<div class="one">
+- **Cache-Lokalität:** `strideWords` hält benachbarte Pixel einer Zeile zusammenhängend im L1-Cache.
 
-- **Vorschau Kapitel 6 (Multithreading):** Jede der `h` Bildzeilen besitzt ihren eigenen Bereich `row` ab `pBackBuffer + y * stride`; `x` läuft von `0` bis `w - 1`.
-- **Kein Thread-Locking nötig:** Alle CPU-Kerne schreiben parallel in getrennte Zeilen (in T02 arbeiten wir noch rein sequentiell mit `for`).
+</div>
+<div class="two">
+
+- **Vorschau Kap. 6:** Jede der `h` Zeilen besitzt `row` ab `pBackBuffer + y * stride` (`0 <= x < w`).
+- **Kein Lock nötig:** Alle Kerne schreiben in getrennte Zeilen (in T02 noch sequentiell per `for`).
+- **Linearer Speedup:** Skaliert direkt mit freien CPU-Kernen ohne Synchronisations-Overhead.
+- **Praxis-Nutzen:** Ideal für 2D-Wärmefelder ab Termin 06.
 
 </div>
 </div>
@@ -511,14 +530,14 @@ Dieser Abschnitt umfasst die folgenden Inhalte:
 <div class="columns">
 <div class="three">
 
-In der physikalischen Simulation repräsentiert ein Pixel eine Messgröße $v$ (z.B. Temperatur $T \in [T_{\min}, T_{\max}]$):
+Ein Pixel repräsentiert eine physikalische Größe $v$ (z. B. Temperatur $T \in [T_{\min}, T_{\max}]$):
 
 1. **Normierung auf das Einheitsintervall $[0, 1]$:**
    $$u = \text{clamp}\left(\frac{v - v_{\min}}{v_{\max} - v_{\min}}, \, 0.0, \, 1.0\right)$$
 2. **Farbpalette:**
-   - **Cool-to-Warm (Divergierend):** Blau ($u=0$) $\to$ Weiß ($u=0.5$) $\to$ Rot ($u=1$).
-   - **Jet / Rainbow:** Weit verbreitet, jedoch problematisch bezüglich Farbwahrnehmung.
-   - **Viridis:** Perzeptiv gleichförmig (*perceptually uniform*), monoton in Helligkeit und für Farbfehlsichtigkeiten geeignet.
+   - **Cool-to-Warm:** Blau ($u=0$) $\to$ Weiß ($u=0.5$) $\to$ Rot ($u=1$).
+   - **Jet / Rainbow:** Verbreitet, aber problematisch bei der Farbwahrnehmung.
+   - **Viridis:** Perzeptiv gleichförmig (*perceptually uniform*) & barrierefrei.
 
 </div>
 <div class="one">
@@ -528,6 +547,8 @@ In der physikalischen Simulation repräsentiert ein Pixel eine Messgröße $v$ (
 </div>
 </div>
 
+> **Praxis-Wahl:** *Viridis* für kontinuierliche Skalarfelder, *Cool-to-Warm* für Abweichungen um einen Nullpunkt.
+
 ---
 
 ### Die Lösung für Echtzeit: Look-Up-Table (LUT)
@@ -535,10 +556,19 @@ In der physikalischen Simulation repräsentiert ein Pixel eine Messgröße $v$ (
 <div class="columns">
 <div class="two">
 
-- **Das Problem:** Farbinterpolationen mit `if/else` oder `Math.Sin()` für jeden einzelnen Pixel pro Frame kosten enorm viel Rechenzeit.
-- **Die Lösung:** Einmalige Vorberechnung der Farbpalette in ein Array `uint[256]`.
-- **Im inneren Render-Loop ($O(1)$ aus dem L1-Cache):**
-  $$\text{Index} = \lfloor u \cdot 255 \rfloor \quad \Longrightarrow \quad \text{PixelFarbe} = \text{LUT}[\text{Index}]$$
+- **Das Problem:** Farbinterpolationen mit `if/else` oder `Math.Sin()` pro Pixel kosten im Render-Loop zu viel Rechenzeit.
+- **Die Lösung:** Einmalige Vorberechnung in `uint[256]`; Nachschlagen im inneren Loop ($O(1)$):
+  $$\text{Index} = \lfloor u \cdot 255 \rfloor \implies \text{PixelFarbe} = \text{LUT}[\text{Index}]$$
+
+```csharp
+int idx = Math.Clamp((int)(u * 255f), 0, 255);
+pBackBuffer[i] = ViridisLut[idx];
+```
+
+- **Speicherbedarf:** $256 \times 4\,\text{Bytes} = 1\,\mathrm{KB}$ im L1-Cache.
+- **Konstante Laufzeit:** $O(1)$-Nachschlagen pro Pixel ohne Verzweigungen.
+
+> **Cache-Vorteil:** Ein Array-Zugriff ersetzt teure Trigonometrie.
 
 </div>
 <div class="one">
@@ -588,6 +618,8 @@ private static uint SampleViridis(double t)
 }
 ```
 
+- **Praxis:** Einmalige Berechnung beim Start, danach allokationsfreies $O(1)$-Nachschlagen pro Pixel.
+
 </div>
 </div>
 
@@ -597,7 +629,7 @@ private static uint SampleViridis(double t)
 
 <!-- _class: activity -->
 
-### Mitmach-Impuls (3 Min.): Normierung & LUT-Index berechnen
+### Aufgabe: Normierung & LUT-Index berechnen
 
 Ein Temperaturfeld nutzt unsere 256-stufige Look-Up-Table `lut[0..255]` mit linearer Normierung:
 
@@ -621,8 +653,8 @@ Bearbeite die folgenden drei Aufgaben kurz zu zweit:
 
 1. **Bei $T = 60\,^\circ\mathrm{C}$:**
    $$u = \frac{60 - 20}{100 - 20} = \mathbf{0{,}5} \quad \Longrightarrow \quad \text{Index} = \lfloor 0{,}5 \cdot 255 \rfloor = \mathbf{127}$$
-2. **Ohne Clamping (Über- und Unterschreitungen):**
-   - Bei $T = 120\,^\circ\mathrm{C}$ wird $u = 1{,}25$ ($\text{Index} = 318 > 255$), bei $T = -5\,^\circ\mathrm{C}$ wird $u = -0{,}3125$ ($\text{Index} = -79 < 0$) $\implies$ sofortige **`IndexOutOfRangeException`**!
+2. **Ohne Clamping (Über-/Unterschreitungen):**
+   - Bei $T = 120\,^\circ\mathrm{C}$ ($u = 1{,}25 \to 318$) oder $-5\,^\circ\mathrm{C}$ ($u = -0{,}31 \to -79$) droht eine **`IndexOutOfRangeException`**!
    ```csharp
    int idx = Math.Clamp((int)(u * 255.0f), 0, 255);
    row[x] = _viridisLut[idx];
@@ -659,7 +691,8 @@ $$\alpha = \frac{\lambda}{\rho \cdot c_p} \quad \left[\frac{\mathrm{m^2}}{\mathr
 - **Großes $\alpha$ (Kupfer $\approx 115$, Alu $\approx 97\,\mathrm{mm^2/s}$):** Wärmewelle breitet sich nach einem Zeitschritt Δt rasend schnell aus.
 - **Kleines $\alpha$ (Wärmeleitpaste $\approx 2{,}5\,\mathrm{mm^2/s}$):** Wärme staut sich vor der Isolationsschicht.
 
-> **Anhang:** Detaillierte Analogien ($T, E_{\text{th}}, \dot{Q}$) & Materialwerte siehe [Folien_Anhang_Waermeleitung_FDM.md](./Folien_Anhang_Waermeleitung_FDM.md).
+> **Anhang A:** Detaillierte Analogien ($T, E_{\text{th}}, \dot{Q}$) & Materialwerte siehe [Anhang A: Wärmeleitung & FDM](./Folien_Anhang_A_Waermeleitung_FDM.md).
+> **Merksatz:** Großes $\lambda$ leitet schnell; großes $\rho \cdot c_p$ bremst den Temperaturanstieg.
 
 </div>
 <div class="one">
@@ -684,6 +717,8 @@ $$\frac{\partial T}{\partial t} = \alpha \left( \frac{\partial^2 T}{\partial x^2
   $$L_{i,j}^n = T_{i+1,j}^n + T_{i-1,j}^n + T_{i,j+1}^n + T_{i,j-1}^n - 4 \cdot T_{i,j}^n$$
 - **Bedeutung:** Pixel erwärmt sich, wenn der Mittelwert der 4 Nachbarn wärmer ist als $T_{i,j}^n$!
 
+> **Merksatz:** Diagonal-Nachbarn tragen im 5-Punkt-Stern nicht bei; der Faktor $4$ steht für die vier orthogonalen Nachbarn.
+
 </div>
 <div class="two">
 
@@ -699,13 +734,15 @@ $$\frac{\partial T}{\partial t} = \alpha \left( \frac{\partial^2 T}{\partial x^2
 <div class="columns">
 <div class="three">
 
-Mit dem expliziten Euler-Verfahren folgt die neue Temperatur $T_{\text{neu}} = T_{i,j}^{n+1}$ über die dimensionslose **Diffusionszahl $s = \frac{\alpha \cdot \Delta t}{\Delta x^2}$**:
+Expliziter Euler mit dimensionsloser **Diffusionszahl $s = \frac{\alpha \cdot \Delta t}{\Delta x^2}$**:
 
 $$T_{\text{neu}} = T_{i,j}^{n+1} = T_{i,j}^n + s \cdot L_{i,j}^n + \Delta t \cdot Q_{i,j}^n = (1 - 4s) T_{i,j}^n + 4s\,\bar{T}_{\text{Nachbarn}}^n$$
 
 - **Von-Neumann-Stabilitätsgrenze:** Eigengewicht $(1 - 4s)$ darf niemals negativ werden:
   $$\boxed{s = \frac{\alpha \cdot \Delta t}{\Delta x^2} \le 0{,}25 \quad \Longleftrightarrow \quad \Delta t_{\max} = \frac{\Delta x^2}{4 \cdot \alpha_{\max}}}$$
 - **Bei $s > 0{,}25$:** Vorzeichenwechsel & aufklingendes Schachbrett-Muster bis **`NaN`-Explosion**!
+
+> **Faustregel:** In 2D begrenzt das schnellste Material ($\alpha_{\max}$) die Zeitschrittweite $\Delta t_{\max}$ für das gesamte Gitter.
 
 </div>
 <div class="one">
@@ -719,7 +756,7 @@ $$T_{\text{neu}} = T_{i,j}^{n+1} = T_{i,j}^n + s \cdot L_{i,j}^n + \Delta t \cdo
 
 <!-- _class: activity -->
 
-### Mitmach-Impuls (3 Min.): Zeitschritt $\Delta t_{\max}$ & Gitterverfeinerung
+### Aufgabe: Zeitschritt $\Delta t_{\max}$ & Gitterverfeinerung berechnen
 
 Gegeben sei ein inhomogenes 2D-Kupfergitter mit diesen Kennwerten ($s = \frac{\alpha \cdot \Delta t}{\Delta x^2} \le 0{,}25$):
 
@@ -761,14 +798,16 @@ Bearbeite die folgenden drei Fragen kurz mit deinem Nachbarn:
 <div class="columns">
 <div class="three">
 
-- **1. Dirichlet (Feste Wand):** $T_{\text{Rand}} = \text{const.}$ (äußere Pixel in Schleife auslassen).
-- **2. Neumann (Isolator, $\dot{q}=0$):** Rand kopiert Nachbar (`tNeighbor = tCenter`).
-- **3. Robin (Konvektion):** Gewichtetes Mittel aus Metall ($\lambda$) & Luft ($h \cdot \Delta x$, Details im Anhang).
-- **Innere Isolator-Wände (`_alphaMap == 0f`):** Ohne Spiegelung fließt eine falsche Temperaturdifferenz ΔT in die kalte Wandzelle (**Kühlakku-Falle**)!
+- **1. Dirichlet (Feste Wand):** $T_{\text{Rand}} = \text{const.}$ (äußere Pixel auslassen).
+- **2. Neumann (Isolator, $\dot{q}=0$):** Rand spiegelt Nachbar (`tNeighbor = tCenter`).
+- **3. Robin (Konvektion):** $T_{0,y} = (\lambda\,T_{1,y} + h\,\Delta x\,T_\infty)/(\lambda + h\,\Delta x)$ (Metall $\lambda$, Luft $h\Delta x$; Herleitung siehe [Anhang A](./Folien_Anhang_A_Waermeleitung_FDM.md)).
+- **Innere Isolator-Wände (`_alphaMap == 0f`):** Ohne Spiegelung fließt ΔT fälschlich in die kalte Wand (**Kühlakku-Falle**)!
   ```csharp
   float tRight = _alphaMap[x + 1, y] == 0f ? tCenter : _tCurrent[x + 1, y];
   float tLeft  = _alphaMap[x - 1, y] == 0f ? tCenter : _tCurrent[x - 1, y];
   ```
+
+> **Merksatz:** Adiabatische Isolator-Wände spiegeln immer die eigene Zelltemperatur (`tNeighbor = tCenter`).
 
 </div>
 <div class="one">
@@ -802,17 +841,17 @@ int idx = Math.Clamp((int)(u * 255.0f), 0, 255);
 row[x] = lut[idx];
 ```
 
-- **Ping-Pong:** Lesen aus `_tCurrent`, Schreiben in `_tNext`, danach Referenzen tauschen!
+- **Ping-Pong & Kernel:** Tausche `_tCurrent`/`_tNext`, normiere `u` (`minTemp`/`range`) und schreibe `lut[idx]`.
 
 </div>
-<div class="one">
+<div class="two">
 
 ![](./Illustrationen/Heatmap_Temperaturfeld.png)
 
-*Simuliertes Temperaturfeld auf `WriteableBitmap` (`Lock` $\to$ `AddDirtyRect` $\to$ `Unlock`).*
+</div>
+</div>
 
-</div>
-</div>
+> **Rendering:** `Lock()` $\to$ `uint*`-Schleife $\to$ `AddDirtyRect()` $\to$ `Unlock()`.
 
 ---
 
@@ -826,7 +865,33 @@ row[x] = lut[idx];
 - **2D-Wärmeleitung (FDM):** Der 5-Punkt-Stern vergleicht jedes Pixel mit dem Mittelwert seiner 4 Nachbarn; für Stabilität im expliziten Ping-Pong-Verfahren muss $s = \frac{\alpha \Delta t}{\Delta x^2} \le 0{,}25$ gelten.
 - **Randbedingungen:** Dirichlet (fester Randwert), Neumann (Spiegelung am Isolator, $\dot{q}=0$) und Robin (gewichtetes Mittel bei Luftkonvektion) bilden reale Bauteilgrenzen exakt ab.
 
-> **Anhang:** Alle ausführlichen physikalischen Herleitungen & Robin-Formeln stehen im [Anhang Wärmeleitung & FDM](./Folien_Anhang_Waermeleitung_FDM.md).
+> **Anhang A:** Alle ausführlichen physikalischen Herleitungen & Robin-Formeln stehen im [Anhang A: Wärmeleitung & FDM](./Folien_Anhang_A_Waermeleitung_FDM.md).
+
+---
+
+<!-- _class: appendix -->
+
+### Vertiefung im Selbststudium: Anhang A (Wärmeleitung & FDM)
+
+<div class="columns">
+<div class="three">
+
+Für alle, die die **physikalische Herleitung** hinter der 5-Punkt-FDM-Formel sauber nachvollziehen möchten:
+
+- **Thermodynamik-Analogie:** Wärmeleitfähigkeit $\lambda$, Wärmekapazität $\rho \cdot c_p$ und $\alpha$ im Vergleich zu Elektro & Hydraulik.
+- **Herleitung der DGL:** Vom Fourierschen Gesetz $\dot{q}$ über die Zellbilanz bis zur 2. Ableitung (Krümmung).
+- **Robin-Randbedingung:** Vollständige Bilanzherleitung der konvektiven Gitterformel am Bauteilrand.
+- **SI-Überblick:** Alle Materialgrößen und Randbedingungen im direkten Vergleich auf dem 2D-Gitter.
+
+</div>
+<div class="one">
+
+![](./Diagramme/Mini_Robin_Grenzfaelle.svg)
+
+</div>
+</div>
+
+> **Hinweis:** Optional fürs Selbststudium – alle Pflichtformeln stehen im Hauptdeck ([Anhang A](./Folien_Anhang_A_Waermeleitung_FDM.md)).
 
 ---
 
@@ -835,15 +900,15 @@ row[x] = lut[idx];
 ### Ausblick: Von Pixelrastern zu skalierbaren Vektoren (T03)
 
 <div class="columns">
-<div class="three">
+<div class="two">
 
-In **Termin 02** haben wir kontinuierliche 2D-Felder auf einem festen Pixelgitter mit `WriteableBitmap` gelöst:
+In **Termin 02** lösten wir 2D-Felder auf Pixelgittern mit `WriteableBitmap`:
 
-- **Grenze von Pixelrastern:** Bei mechanischen Gelenkarmen, Fahrzeugen oder Partikeln verpixelt das Gitter beim Hineinzoomen und erfordert unnötig viel Speicher.
-- **Nächster Termin (T03):** Wir wechseln zur **2. Grafik-Säule** – **2D-Vektorgrafik** (`WPF Canvas`, `DrawingVisual` & Welt-zu-Bildschirm-Kameramatrizen).
-- **Lernfortschritt:** Zu Beginn von Termin 03 findet das **Moodle-Quiz 1** (Stoff: Termin 01 & Termin 02) statt.
+- **Grenze von Pixelrastern:** Gelenkarme oder Partikel verpixeln beim Zoom und brauchen viel RAM.
+- **Nächster Termin (T03):** **2D-Vektorgrafik** (`WPF Canvas`, `DrawingVisual` & Kameramatrizen).
+- **Lernfortschritt:** Zu Beginn von T03 folgt das **Moodle-Quiz 1** (Stoff: T01 & T02).
 
-> **Vorausblick:** Wie bildet man eine Weltkoordinate $(x_{\text{Welt}}, y_{\text{Welt}})$ in Metern auf Bildschirm-Pixel ab? Das lösen wir in T03 mit affinen Transformationsmatrizen!
+> **Vorausblick:** Wie bildet man Weltkoordinaten $(x_{\text{Welt}}, y_{\text{Welt}})$ per affiner Matrix auf Pixel ab?
 
 </div>
 <div class="two">

@@ -93,8 +93,8 @@ function parseSvgMetrics(svgPath) {
 async function lintSlideDeck(markdownPath, browser, options = {}) {
   const minFontSize = options.minFontSize || 11.5;
   const maxOverflow = options.maxOverflow || 2; // Tolerance 2px for subpixel layout
-  const minHeaderMargin = options.minHeaderMargin !== undefined ? options.minHeaderMargin : 12;
-  const minFooterMargin = options.minFooterMargin !== undefined ? options.minFooterMargin : 12;
+  const minHeaderMargin = options.minHeaderMargin !== undefined ? options.minHeaderMargin : 14;
+  const minFooterMargin = options.minFooterMargin !== undefined ? options.minFooterMargin : 14;
   const checkImages = options.checkImages || false;
   const minImageWidthRatio = options.minImageWidthRatio || 0.95;
 
@@ -134,10 +134,10 @@ async function lintSlideDeck(markdownPath, browser, options = {}) {
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   });
 
-  // Check Full-Bleed background images have landscape (~16:9) aspect ratio
-  const fullBleedBgIssues = await page.evaluate(async () => {
+  // Check Full-Bleed background images: landscape (~16:9) aspect ratio & left-side luminance contrast
+  const fullBleedBgMeta = await page.evaluate(async () => {
     const bgSecs = Array.from(document.querySelectorAll('section[data-marpit-advanced-background="background"]:not([data-marpit-advanced-background-split])'));
-    const bad = [];
+    const list = [];
     for (const bgSec of bgSecs) {
       const fig = bgSec.querySelector('figure');
       if (!fig) continue;
@@ -145,18 +145,78 @@ async function lintSlideDeck(markdownPath, browser, options = {}) {
       const m = bgImg.match(/url\(["']?([^"')]+)["']?\)/);
       if (!m) continue;
       const url = m[1];
+      const pag = bgSec.getAttribute('data-marpit-pagination') || '';
+      const isTitle = bgSec.classList.contains('title');
       const dims = await new Promise(resolve => {
         const im = new Image();
         im.onload = () => resolve({ w: im.naturalWidth, h: im.naturalHeight });
         im.onerror = () => resolve(null);
         im.src = url;
       });
-      if (dims && dims.h > 0 && (dims.w / dims.h) < 1.5) {
-        bad.push({ pagination: bgSec.getAttribute('data-marpit-pagination') || '', url, w: dims.w, h: dims.h });
+      list.push({ pagination: pag, url, isTitle, w: dims ? dims.w : 0, h: dims ? dims.h : 0 });
+    }
+    return list;
+  });
+
+  const fullBleedBgIssues = [];
+  for (const bg of fullBleedBgMeta) {
+    if (bg.h > 0 && (bg.w / bg.h) < 1.5) {
+      fullBleedBgIssues.push({
+        pagination: bg.pagination,
+        url: bg.url,
+        message: `Full-Bleed ![bg] erfordert Querformat (>= 1.5:1), hat aber ${bg.w}x${bg.h} (${(bg.w / bg.h).toFixed(2)}:1).`
+      });
+    }
+    let localPath = null;
+    try {
+      if (bg.url.startsWith('file:///')) {
+        localPath = decodeURIComponent(bg.url.replace(/^file:\/\/\//, ''));
+      } else if (!bg.url.startsWith('data:')) {
+        localPath = path.resolve(deckDir, decodeURIComponent(bg.url));
+      }
+    } catch (e) { localPath = null; }
+    if (localPath && fs.existsSync(localPath)) {
+      const ext = path.extname(localPath).toLowerCase().replace('.', '') || 'jpeg';
+      const mime = ext === 'jpg' ? 'jpeg' : ext;
+      const dataUri = `data:image/${mime};base64,${fs.readFileSync(localPath).toString('base64')}`;
+      const leftLum = await page.evaluate((src) => new Promise(resolve => {
+        const im = new Image();
+        im.onload = () => {
+          try {
+            const c = document.createElement('canvas');
+            c.width = 64;
+            c.height = 36;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(im, 0, 0, 64, 36);
+            const data = ctx.getImageData(0, 5, 32, 26).data;
+            let sum = 0;
+            const count = data.length / 4;
+            for (let i = 0; i < data.length; i += 4) {
+              sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+            }
+            resolve(count > 0 ? sum / count : null);
+          } catch (e) { resolve(null); }
+        };
+        im.onerror = () => resolve(null);
+        im.src = src;
+      }), dataUri);
+      if (leftLum !== null) {
+        if (bg.isTitle && leftLum > 0.30) {
+          fullBleedBgIssues.push({
+            pagination: bg.pagination,
+            url: bg.url,
+            message: `Titelbild (class: title, weiße Schrift) ist links zu hell (Luminanz ${leftLum.toFixed(2)} > 0.30) – dunkler Hintergrund erforderlich.`
+          });
+        } else if (!bg.isTitle && leftLum < 0.65) {
+          fullBleedBgIssues.push({
+            pagination: bg.pagination,
+            url: bg.url,
+            message: `Abschnittsbild (dunkle Schrift) ist links zu dunkel (Luminanz ${leftLum.toFixed(2)} < 0.65) – heller Hintergrund erforderlich.`
+          });
+        }
       }
     }
-    return bad;
-  });
+  }
 
   // Evaluate DOM
   const rawSlides = await page.evaluate(() => {
@@ -181,17 +241,29 @@ async function lintSlideDeck(markdownPath, browser, options = {}) {
       const footer = sec.querySelector('footer');
       const footerTop = footer ? (footer.getBoundingClientRect().top - sec.getBoundingClientRect().top) : clientHeight;
 
-      // Find highest and lowest content edge
-      const contentChildren = Array.from(sec.children).filter(child => child.tagName !== 'HEADER' && child.tagName !== 'FOOTER');
+      // Find highest and lowest content edge (including visible descendants like mjx-container, pre, table, img)
+      const secRect = sec.getBoundingClientRect();
+      const contentChildren = Array.from(sec.children).filter(child =>
+        child.tagName !== 'HEADER' && child.tagName !== 'FOOTER'
+      );
       let contentTop = clientHeight;
       let contentBottom = 0;
 
-      contentChildren.forEach(child => {
-        const rect = child.getBoundingClientRect();
-        const topRel = rect.top - sec.getBoundingClientRect().top;
-        const bottomRel = rect.bottom - sec.getBoundingClientRect().top;
+      const updateBounds = (el) => {
+        if (el.closest('header, footer')) return;
+        const rect = el.getBoundingClientRect();
+        if (rect.height <= 0 || rect.width <= 0) return;
+        const topRel = rect.top - secRect.top;
+        const bottomRel = rect.bottom - secRect.top;
         if (topRel < contentTop) contentTop = topRel;
         if (bottomRel > contentBottom) contentBottom = bottomRel;
+      };
+
+      contentChildren.forEach(updateBounds);
+      sec.querySelectorAll('h1, h2, h3, h4, p, li, pre, marp-pre, blockquote, table, mjx-container, img, svg').forEach(el => {
+        if (el.tagName === 'IMG' && (el.getAttribute('alt') || '').startsWith('bg')) return;
+        if (el.closest('svg') && el.tagName !== 'SVG') return;
+        updateBounds(el);
       });
 
       const elementGaps = [];
@@ -218,19 +290,61 @@ async function lintSlideDeck(markdownPath, browser, options = {}) {
         }
       };
       collectGaps(sec, 'slide');
-      let minTextColHeight = null;
+      const colRatios = [];
       sec.querySelectorAll('div.columns').forEach(cols => {
         const children = Array.from(cols.children);
-        const hasImgCol = children.some(c => c.querySelector('img') && !c.querySelector('p, ul, ol, pre'));
-        if (!hasImgCol) return;
-        children.forEach(c => {
-          if (c.querySelector('img') || c.querySelector('pre, marp-pre')) return;
+        if (children.length < 2) return;
+        const heights = children.map(c => {
           const items = Array.from(c.children).filter(el => el.getBoundingClientRect().height > 0);
-          if (items.length === 0) return;
+          if (items.length === 0) return 0;
           const top = Math.min(...items.map(el => el.getBoundingClientRect().top));
           const bot = Math.max(...items.map(el => el.getBoundingClientRect().bottom));
-          const h = bot - top;
-          if (minTextColHeight === null || h < minTextColHeight) minTextColHeight = h;
+          return bot - top;
+        });
+        const maxColH = Math.max(...heights, 0);
+        if (maxColH <= 0) return;
+        heights.forEach((h, cIdx) => {
+          colRatios.push({ colIndex: cIdx + 1, height: Math.round(h), maxHeight: Math.round(maxColH), ratio: h / maxColH });
+        });
+      });
+      const colWidthRatios = [];
+      sec.querySelectorAll('div.columns').forEach(cols => {
+        const children = Array.from(cols.children);
+        if (children.length < 2) return;
+        children.forEach((c, cIdx) => {
+          const colW = c.getBoundingClientRect().width;
+          if (colW <= 0) return;
+          const imgs = Array.from(c.querySelectorAll('img')).filter(img => img.getBoundingClientRect().height > 120);
+          if (imgs.length === 0) return;
+          const hasRichText = c.querySelector('ul, ol, pre, marp-pre, table, blockquote') !== null ||
+            Array.from(c.querySelectorAll('p')).some(p => (p.textContent || '').trim().length > 0);
+          if (hasRichText) return;
+          const maxImgW = Math.max(...imgs.map(img => {
+            const r = img.getBoundingClientRect();
+            const natRatio = (img.naturalWidth > 0 && img.naturalHeight > 0) ? (img.naturalWidth / img.naturalHeight) : (r.width / Math.max(1, r.height));
+            return Math.min(r.width, r.height * natRatio);
+          }));
+          colWidthRatios.push({
+            colIndex: cIdx + 1,
+            width: Math.round(maxImgW),
+            colWidth: Math.round(colW),
+            ratio: maxImgW / colW
+          });
+        });
+      });
+      const blockquoteCount = sec.querySelectorAll('blockquote').length;
+      const mixedImageCols = [];
+      sec.querySelectorAll('div.columns').forEach(cols => {
+        const hasPureTextCol = Array.from(cols.children).some(c => !c.querySelector('img'));
+        if (!hasPureTextCol) return;
+        Array.from(cols.children).forEach((col, cIdx) => {
+          const bigImg = Array.from(col.querySelectorAll('img')).some(img => img.getBoundingClientRect().height > 120);
+          if (!bigImg) return;
+          const hasExtraBlock = col.querySelector('blockquote, ul, ol, pre, marp-pre, table, h4, h5') !== null;
+          const hasExtraText = Array.from(col.querySelectorAll('p')).some(p => (p.textContent || '').trim().length > 0);
+          if (hasExtraBlock || hasExtraText) {
+            mixedImageCols.push(cIdx + 1);
+          }
         });
       });
       sec.querySelectorAll('div.columns > div').forEach((col, cIdx) => {
@@ -317,7 +431,10 @@ async function lintSlideDeck(markdownPath, browser, options = {}) {
         footerTop,
         contentTop,
         contentBottom,
-        minTextColHeight,
+        colRatios,
+        colWidthRatios,
+        blockquoteCount,
+        mixedImageCols,
         elementGaps,
         colorIssues,
         images
@@ -446,21 +563,28 @@ async function lintSlideDeck(markdownPath, browser, options = {}) {
     const availableHeight = Math.max(1, s.footerTop - s.headerBottom);
     const contentHeight = s.contentBottom > s.contentTop ? (s.contentBottom - s.contentTop) : 0;
     const fillRatio = contentHeight / availableHeight;
-    const minFillRatio = options.minFillRatio !== undefined ? options.minFillRatio : 0.80;
-    const textColRatio = (s.minTextColHeight !== null && s.minTextColHeight !== undefined) ? (s.minTextColHeight / availableHeight) : 1;
-    const hasSparseTextCol = !s.isOpener && textColRatio < 0.45;
-    const hasUnderfill = !isAppendix && !s.isOpener && minFillRatio > 0 && (fillRatio < minFillRatio || hasSparseTextCol);
+    const minSlideFillRatio = options.minFillRatio !== undefined ? options.minFillRatio : 0.80;
+    const minColHeightRatio = options.minColHeightRatio !== undefined ? options.minColHeightRatio : 0.90;
+    const minColWidthRatio = options.minColWidthRatio !== undefined ? options.minColWidthRatio : 0.90;
+    const sparseCols = (s.colRatios || []).filter(c => c.ratio < minColHeightRatio);
+    const narrowCols = (s.colWidthRatios || []).filter(c => c.ratio < minColWidthRatio);
+    const hasUnderfill = !isAppendix && !s.isOpener && minSlideFillRatio > 0 && fillRatio < minSlideFillRatio;
+    const hasSparseCol = !isAppendix && !s.isOpener && minColHeightRatio > 0 && sparseCols.length > 0;
+    const hasNarrowCol = !isAppendix && !s.isOpener && minColWidthRatio > 0 && narrowCols.length > 0;
 
     const gapTolerance = options.gapTolerance !== undefined ? options.gapTolerance : 1;
     const gapIssues = (s.elementGaps || []).filter(g => Math.abs(g.gap - (g.expected || 16)) > gapTolerance);
     const hasGapError = !isAppendix && gapIssues.length > 0;
     const colorIssues = s.colorIssues || [];
     const hasColorError = colorIssues.length > 0;
+    const hasMissingTitle = !s.isOpener && s.sectionIndex > 1 && (!s.title || !s.title.trim());
+    const hasTooManyBlockquotes = !isAppendix && (s.blockquoteCount || 0) > 1;
+    const hasMixedImageCol = !isAppendix && (s.mixedImageCols || []).length > 0;
     for (const bgErr of fullBleedBgIssues) {
-      if (!bgErr.pagination || bgErr.pagination === String(s.pagination)) {
+      if ((!bgErr.pagination && s.sectionIndex === 1) || bgErr.pagination === String(s.pagination)) {
         svgIssues.push({
           file: decodeURIComponent(bgErr.url.split('/').pop().split('?')[0]),
-          issues: [{ type: 'PORTRAIT_FULLBLEED_BG', message: `Full-Bleed ![bg] erfordert Querformat (>= 1.5:1), hat aber ${bgErr.w}x${bgErr.h} (${(bgErr.w / bgErr.h).toFixed(2)}:1).` }]
+          issues: [{ type: 'FULLBLEED_BG_CHECK', message: bgErr.message }]
         });
       }
     }
@@ -476,15 +600,23 @@ async function lintSlideDeck(markdownPath, browser, options = {}) {
       svgIssues,
       gapIssues,
       colorIssues,
-      hasError: hasVOverflow || hasHOverflow || hasHeaderCollision || hasFooterCollision || hasSvgIssuesAfterBg || hasUnderfill || hasGapError || hasColorError,
+      hasError: hasVOverflow || hasHOverflow || hasHeaderCollision || hasFooterCollision || hasSvgIssuesAfterBg || hasUnderfill || hasSparseCol || hasNarrowCol || hasGapError || hasColorError || hasMissingTitle || hasTooManyBlockquotes || hasMixedImageCol,
       hasVOverflow,
       hasHOverflow,
       hasHeaderCollision,
       hasFooterCollision,
       hasSvgIssues: hasSvgIssuesAfterBg,
       hasUnderfill,
+      hasSparseCol,
+      sparseCols,
+      hasNarrowCol,
+      narrowCols,
       hasGapError,
-      hasColorError
+      hasColorError,
+      hasMissingTitle,
+      hasTooManyBlockquotes,
+      hasMixedImageCol,
+      mixedImageCols: s.mixedImageCols || []
     });
   }
 
@@ -524,8 +656,8 @@ async function main() {
   let target = 'all';
   let minFontSize = 11.5;
 
-  let minHeaderMargin = 12;
-  let minFooterMargin = 12;
+  let minHeaderMargin = 14;
+  let minFooterMargin = 14;
   let skipSchema = false;
   let checkImages = false;
   let minImageWidthRatio = 0.95;
@@ -662,8 +794,12 @@ async function main() {
         }
         if (err.hasSvgIssues) {
           err.svgIssues.forEach(s => {
-            const detail = s.sampleSmallText ? ` [z.B. "${s.sampleSmallText.text}": ${s.sampleSmallText.effectivePx}px, deklariert: ${s.sampleSmallText.declFont}px]` : '';
-            issues.push(`SVG Schrift zu klein: ${path.basename(s.src)} (${s.minFont}px < ${minFontSize}px, Box: ${s.renderedBox})${detail}`);
+            if (s.issues && s.issues.length > 0) {
+              s.issues.forEach(iss => issues.push(iss.message));
+            } else {
+              const detail = s.sampleSmallText ? ` [z.B. "${s.sampleSmallText.text}": ${s.sampleSmallText.effectivePx}px, deklariert: ${s.sampleSmallText.declFont}px]` : '';
+              issues.push(`SVG Schrift zu klein: ${path.basename(s.src || s.file || '')} (${s.minFont}px < ${minFontSize}px, Box: ${s.renderedBox})${detail}`);
+            }
           });
         }
         if (err.schemaIssues && err.schemaIssues.length > 0) {
@@ -672,11 +808,26 @@ async function main() {
         if (err.hasUnderfill) {
           issues.push(`Folie zu leer: vertikale Auslastung nur ${Math.round(err.fillRatio * 100)}% (< ${Math.round(minFillRatio * 100)}%)`);
         }
+        if (err.hasSparseCol) {
+          err.sparseCols.forEach(c => issues.push(`Spalte ${c.colIndex} zu leer: ${Math.round(c.ratio * 100)}% der Spaltenhöhe (${c.height}/${c.maxHeight}px, < 90%)`));
+        }
+        if (err.hasNarrowCol) {
+          err.narrowCols.forEach(c => issues.push(`Spalte ${c.colIndex} zu schmal: ${Math.round(c.ratio * 100)}% der Spaltenbreite (${c.width}/${c.colWidth}px, < 90%)`));
+        }
         if (err.hasGapError) {
           err.gapIssues.forEach(g => issues.push(`Vertikaler Gap inkonsistent (${g.scope}: ${g.pair} = ${g.gap}px, erwartet ${g.expected || 16}px)`));
         }
         if (err.hasColorError) {
           err.colorIssues.forEach(c => issues.push(`Ungetönter Grauton auf Highlight-Hintergrund (${c.tag} "${c.sample}..." hat ${c.fg} auf ${c.bg})`));
+        }
+        if (err.hasMissingTitle) {
+          issues.push(`Fehlender Folientitel (# / ## / ### im Markdown)`);
+        }
+        if (err.hasTooManyBlockquotes) {
+          issues.push(`Zu viele Zitatblöcke (max. 1 <blockquote> pro Folie erlaubt)`);
+        }
+        if (err.hasMixedImageCol) {
+          issues.push(`Gemischte Bild-/Text-Spalte (Spalte ${err.mixedImageCols.join(', ')}): Große Grafiken (>120px) gehören in eine reine Bild-Spalte`);
         }
         console.log(`    - Folie ${err.pagination} [${err.title || 'Ohne Titel'}]: ${issues.join(' | ')}`);
       }

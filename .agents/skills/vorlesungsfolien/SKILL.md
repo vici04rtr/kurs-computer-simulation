@@ -28,13 +28,17 @@ Verbindliche Regeln für den Aufbau, das Layout und die Prüfung von MARP-Vorles
    - Reine Textfolien (ohne Grafik/SVG und ohne Code) dürfen niemals direkt aufeinanderfolgen (`CONSECUTIVE_TEXT_SLIDES`) – spätestens jede zweite Inhaltsfolie bringt eine Grafik oder ein Code-Element.
    - Zwei aufeinanderfolgende Inhaltsfolien müssen einen signifikanten **visuellen Shift** aufweisen (unterschiedliche Spaltenbreiten `one`–`six`, Wechsel zwischen Text-/Bild-/Code-/Mischspalten oder ein-/mehrzeiligen Layouts; ab Kap. `06` als harter Linter-Fehler).
    - **Visuelle Verankerung (`SECTION_MISSING_VISUAL`, `CONSECUTIVE_NON_VISUAL_SLIDES`):** Jeder Abschnitt (`## N.M:`) enthält mindestens **1 Inhalts-Grafik/SVG**, und es folgen maximal **3 Inhaltsfolien in Folge** ohne Grafik/SVG aufeinander (ab Kap. `06` als Fehler, `00`–`05` als Warnung).
-   - **Aktivierung (`TOO_FEW_ACTIVITIES`, `MAX_FRONTAL_MINUTES_EXCEEDED`, `MISSING_SOLUTION_SLIDE`):** Mindestens **3 `activity`-Folien** pro Kapitel (`01`–`10`), maximal **~35 Min.** Frontalzeit am Stück ohne `activity`, und jede `activity` unmittelbar gefolgt von `solution` (ab Kap. `06` als Fehler, `01`–`05` als Warnung).
+   - **Aktivierung (`TOO_FEW_ACTIVITIES`, `MAX_FRONTAL_MINUTES_EXCEEDED`, `MISSING_SOLUTION_SLIDE`, `ACTIVITY_TITLE_SCHEMA`):** Mindestens **3 `activity`-Folien** pro Kapitel (`01`–`10`), maximal **~35 Min.** Frontalzeit am Stück ohne `activity`, jede `activity` unmittelbar gefolgt von `solution` (`### Auflösung: ...`), und einheitliches 4-Typen-Schema mit Titelpräfix **`### Frage: ...`** (Reflexion/Konzept-Check, Code-Tracing) oder **`### Aufgabe: ...`** (Szenario-/Rechen-Tabelle, Fehlerdiagnose):
+     - *Typ 1 (Reflexion / Konzept-Check, `Frage:`):* 1 Satz Kontext + 2–3 nummerierte Fragen (`1.`–`3.`) $\to$ `Auflösung:` mit 1:1 nummerierten Antworten + `> **Merksatz:**`.
+     - *Typ 2 (Szenario- & Rechen-Tabelle, `Aufgabe:`):* 1 Satz Szenario + Parameter-Tabelle + 3 nummerierte Teilfragen (`1.`–`3.`) $\to$ `Auflösung:` mit 1:1 nummerierten Ergebnissen + `> **Merksatz:**`.
+     - *Typ 3 (Code-Tracing / Predict the Output, `Frage:`):* 1 Satz Kontext + kompakter C#-Codeblock + 2–3 Fragen $\to$ `Auflösung:` mit Output, Ursache, Fix + `> **Merksatz:**`.
+     - *Typ 4 (Fehlerdiagnose / Bug-Hunt, `Aufgabe:`):* Fehlerhafter Code/Setup + klare Suchvorgabe $\to$ `Auflösung:` mit nummerierter Fehleranalyse, Fix + `> **Merksatz:**`.
 6. **Ausgewogene Abschnittsgrößen (`lint:sections`):**
    - Jeder Abschnitt (`## N.M:`) umfasst mindestens **2 Inhaltsfolien** (`SECTION_TOO_SMALL`); ein-Folien-Abschnitte sind durch Zusammenlegen oder Ausbau zu vermeiden.
    - Die Inhaltsfolien sind möglichst gleichmäßig auf die Abschnitte verteilt (Max/Min-Verhältnis $\le 2:1$ bei Differenz $> 2$, `UNBALANCED_SECTIONS`).
 2. **Folie 2 (ab Kapitel `02`): `### Live-Showcase & Code-Defense: Termin [XX-1]`:**
    - Fasst zweispaltig (`Track A` links, `Track B` rechts) die Vorwochen-Hausübung und den Live-Parameter-Stresstest zusammen.
-3. **Einstiegsfolie vor Abschnitt `N.1`: `### Rückblick & Brücke: ...`:**
+3. **Einstiegsfolie vor Abschnitt `N.1`: `### Kontext & Einordnung: ...`:**
    - Pflicht in jedem Kapitel ab `01` **vor** dem ersten Abschnitts-Opener `## N.1:` und **nach** dem Kapitel-Opener bzw. den optionalen Quiz-/Showcase-Folien (geprüft durch `npm run lint:sections`).
    - Zweispaltiges Pflichtlayout (`three` Text links | `two` 3-Stufen-Brücken-SVG `./Diagramme/...svg` rechts): verbindet (a) den Rückblick auf Vor-Termine (Nachbar- & Fern-Brücken laut `Konzept/01_*.md`), (b) den konkreten Engpass des bisherigen Werkzeugs und (c) die Einordnung in die Semester-Architektur (*Foreshadowing*). Fehlt das SVG, meldet `lint:sections` einen Fehler (`MISSING_BRIDGE_VISUAL`).
 4. **Ausblicksfolie vor der Hausübung: `### Ausblick: ...`:**
@@ -53,7 +57,11 @@ Verbindliche Regeln für den Aufbau, das Layout und die Prüfung von MARP-Vorles
    - **3-Zonen-Regel für Tiefgang vs. Auslagerung (Zielgruppe 5. Sem. Automatisierungstechnik):**
      - *Tief im Hörsaal (voller 3-Schritt-Rhythmus):* Neue mentale Modelle und klassische Fehlerquellen, die in Hausübung/Quiz zuschlagen (z. B. Race Conditions, False Sharing, Stabilitätsgrenzen).
      - *Knapp anschließen:* Bekanntes Fundament (Lineare Algebra, Mechanik, einfache C#-Syntax) nicht als „neu“ herleiten, sondern nur über eine Konventions-Brücke anbinden.
-     - *Oberflächlich / Anhang (`Folien_Anhang_*.md`):* Reine API-Varianten, Boilerplate-Details oder vertiefende Randthemen im Hauptdeck nur kurz einordnen und bei Bedarf in `Folien_Anhang_*.md` auslagern, um das Netto-Zeitbudget einzuhalten.
+     - *Oberflächlich / Anhang (`Folien_Anhang_A_<Thema>.md`, `B`, …):* Reine API-Varianten, Boilerplate-Details oder vertiefende Randthemen im Hauptdeck nur kurz einordnen und in eindeutig mit Buchstaben (`Anhang A`, `Anhang B`, …) gekennzeichnete Anhänge auslagern. Jeder Anhang trägt `Anhang X` im Header/Titel, wird in `Folien.md` explizit als `[Anhang X: ...](./Folien_Anhang_X_....md)` verlinkt und in `Konzept.md` aufgeführt (`export_to_pdf.js` entfernt lokale `.md`-Links im PDF automatisch, damit keine toten Pfade entstehen).
+       - **Einheitliche Anhang-Hierarchie (`h1` → `h2` → `h3`):**
+         - *Titelfolie (`h1`):* `# Kapitel N (Anhang X): ...` + kurzer Einleitungssatz + 3–4 Überblicks-Bullets (ohne `##`-Untertitel).
+         - *Abschnitts-Opener (`h2`):* `## X.1: ...`, `## X.2: ...` mit `![bg](./Illustrationen/...)` (passendes `Abschnitt_k.jpg` aus dem Kapitel wiederverwenden oder eigenes `Anhang_X_Abschnitt_k.jpg`) + `Dieser Abschnitt umfasst die folgenden Inhalte:` + Bullets.
+         - *Inhaltsfolien (`h3`):* Ausschliesslich unterhalb von `## X.k:` (niemals `###` direkt nach der Titelfolie).
 2. **Explizite, problemmotivierte Konventions-Brücken & `*(Deep Dive)*`-Kennzeichnung:**
    - **Motivation vor Konvention:** Eröffne einen Anwendungsabschnitt niemals mit einem unmotivierten Text-Hinweisblock zu Koordinatensystemen, Händigkeit oder Vorzeichen. Führe zuerst das technische System visuell ein, motiviere die Fragestellung (z. B. warum wir eine analytische Kontrollformel brauchen) und erkläre Achsenrichtungen/Vorzeichen erst genau dort – begleitet von einem passenden Ansichts-/Kontrast-SVG (z. B. Draufsicht mit Fehler-Phantom).
    - Jeder Wechsel von Koordinatensystemen, Achsenrichtungen, Indizes oder Matrix-Reihenfolgen wird direkt auf der Folie mit einer 1-Satz-Eselsbrücke erklärt.
@@ -71,9 +79,9 @@ Verbindliche Regeln für den Aufbau, das Layout und die Prüfung von MARP-Vorles
 
 | Element | Verbindliche Vorgabe |
 | :--- | :--- |
-| **Kapitel-Opener (`# Kapitel N: ...`)** | `![bg right](./Titelbild.jpg)` ($896 \times 1200\,\text{px}$, 3:4) + Satz: `Dieses Kapitel umfasst die folgenden Abschnitte:` |
-| **Abschnitts-Opener (`## N.M: ...`)** | `![bg right](./Illustrationen/Abschnitt_M.jpg)` ($896 \times 1200\,\text{px}$, 3:4, textfrei) + Satz: `Dieser Abschnitt umfasst die folgenden Inhalte:` |
-| **Rahmenfolien-Klassen (`<!-- _class: ... -->`)** | `showcase` (Live-Showcase/Quiz), `recap` (`Rückblick & Brücke`), `outlook` (`Ausblick`), `activity` (Mitmach-Impuls), `solution` (Auflösung, automatisch aus Vorab-Moodle-PDF gefiltert), `summary` (`Zusammenfassung`), `homework` (`Hausübung Termin XX`) – geprüft durch `lint:sections` |
+| **Kapitel-Opener (`# Kapitel N: ...`)** | `<!-- _class: title -->` + `![bg](./Titelbild.jpg)` (**16:9**, z. B. $1376 \times 768\,\text{px}$, Seitenverhältnis $\ge 1{,}5:1$, textfrei). **Zwingend dunkler Hintergrund** auf der linken Texthälfte (`#0F172A` / tiefes Nachtblau, mittlere Luminanz $L \le 0{,}30$) für weiße Titel-Typografie (`#ffffff`); Motiv nur im rechten Drittel. Satz: `Dieses Kapitel umfasst die folgenden Abschnitte:` |
+| **Abschnitts-Opener (`## N.M: ...`)** | `![bg](./Illustrationen/Abschnitt_M.jpg)` (**16:9**, z. B. $1376 \times 768\,\text{px}$, Seitenverhältnis $\ge 1{,}5:1$, textfrei). **Zwingend heller Hintergrund** auf der linken Texthälfte (`#F8FAFC` / helles Studio-Weiß, mittlere Luminanz $L \ge 0{,}65$) für dunkle Abschnitts-Typografie; Motiv nur im rechten Drittel. Satz: `Dieser Abschnitt umfasst die folgenden Inhalte:` |
+| **Rahmenfolien-Klassen (`<!-- _class: ... -->`)** | `showcase` (Live-Showcase/Quiz), `recap` (`Rückblick & Brücke`), `outlook` (`Ausblick`), `activity` (Mitmach-Impuls), `solution` (Auflösung, automatisch aus Vorab-Moodle-PDF gefiltert), `summary` (`Zusammenfassung`), `appendix` (kompakte 0,5-Min.-Highlight-Folie für optionale Anhänge nach der Zusammenfassung), `homework` (`Hausübung Termin XX`) – geprüft durch `lint:sections` |
 | **Mehrspaltiges Layout (`<div class="columns">`)** | Klassen `one` bis `six` sind **relative `flex-grow`-Breitengewichte** (keine Spaltennummern!):<br>• 50 % / 50 %: `two` + `two`<br>• 40 % / 60 %: `two` + `three`<br>• 33 % / 67 %: `one` + `two` |
 | **Bildsyntax** | Immer reine Markdown-Syntax `![](./Diagramme/Name_Mit_Unterstrich.svg)` ohne `w:`, `h:`, `center` und ohne `%20`-Leerzeichen. |
 

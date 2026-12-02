@@ -29,15 +29,15 @@ Dieses Kapitel umfasst die folgenden Abschnitte:
 
 <!-- _class: recap -->
 
-### Rückblick & Brücke: Wo stehen wir in der Vorlesung?
+### Kontext & Einordnung: Von der Problemstellung zum numerischen Integrator
 
 <div class="columns top">
-<div class="three">
+<div class="two">
 
-Nach dem organisatorischen **Prolog (Kapitel 00)** legen wir heute in **Termin 01** das Fundament:
+Nach dem **Prolog (Kap. 00)** legen wir heute in **Termin 01** das Fundament:
 
-- **Ausgangspunkt:** Reale Anlagen (Roboter, Hydraulik) sind für direkte Regler-Tests oft zu teuer, langsam oder gefährlich.
-- **Heute in T01:** Die **4 Modellarten**, die **4 Grafik-Säulen** sowie Ihr erster **Euler-/Heun-Integrator** inkl. Stabilitätsgrenze.
+- **Ausgangspunkt:** Reale Anlagen (Roboter, Hydraulik) sind für direkte Regler-Tests oft zu teuer oder gefährlich.
+- **Heute in T01:** Die **4 Modellarten**, die **4 Grafik-Säulen** und Ihr erster **Euler-/Heun-Integrator**.
 - **Semester-Bogen:** **T02–T05** 2D-/3D-Visualisierung $\to$ **T06** Multithreading $\to$ **T07–T10** Solver.
 
 > **Lernziel heute:** Verstehen, warum gekoppelte DGLs numerisch Schritt für Schritt gelöst werden müssen.
@@ -68,17 +68,21 @@ Dieser Abschnitt umfasst die folgenden Inhalte:
 ### Was ist ein Modell?
 
 <div class="columns">
-<div>
+<div class="three">
 
 Ein **Modell** ist eine vereinfachte, abstrakte Darstellung eines realen Systems oder Prozesses.
 
 > "All models are wrong, but some are useful."
 > -- George E. P. Box
 
-Es erfasst die wesentlichen Aspekte, die für eine bestimmte Fragestellung relevant sind, und vernachlässigt unwesentliche Details.
+Es erfasst nur die für eine bestimmte Fragestellung relevanten Aspekte:
+
+- **Abstraktion:** Reduktion auf die steuernden physikalischen Größen.
+- **Zweckbindung:** Jedes Modell gilt nur für seinen definierten Gültigkeitsbereich.
+- **Überprüfbarkeit:** Vorhersagen müssen sich an Messdaten testen lassen.
 
 </div>
-<div>
+<div class="two">
 
 ![](./Illustrationen/Realitaet_und_Modell.jpg)
 
@@ -94,11 +98,10 @@ Es erfasst die wesentlichen Aspekte, die für eine bestimmte Fragestellung relev
 
 Eine **Simulation** ist das systematische Durchführen von Experimenten mit einem mathematischen Modell:
 
-- Das Modell wird mit konkreten Anfangszuständen und Parametern (z. B. Masse, Dämpfung, Zeitschritt $\Delta t$) initialisiert.
-- Das Verhalten des Modells über die Zeit oder unter bestimmten Randbedingungen wird schrittweise berechnet.
+- Das Modell wird mit konkreten Anfangszuständen und Parametern ($\Delta t$, Masse, Dämpfung) initialisiert.
+- Das Verhalten des Modells über die Zeit wird unter definierten Randbedingungen schrittweise berechnet.
 - Die Ergebnisse werden gegen reale Messdaten oder analytische Referenzwerte validiert.
-
-> **Nutzen & Merksatz:** Simulation ermöglicht gefahrlose „Was-wäre-wenn“-Szenarien vor dem ersten physischen Prototyp – das Modell ist die *Struktur*, die Simulation ist das *Experiment* damit über die Zeit.
+- Abweichungen führen direkt zur gezielten Nachkalibrierung von Modellparametern.
 
 </div>
 <div>
@@ -107,6 +110,8 @@ Eine **Simulation** ist das systematische Durchführen von Experimenten mit eine
 
 </div>
 </div>
+
+> **Nutzen & Merksatz:** Simulation ermöglicht gefahrlose „Was-wäre-wenn“-Tests vor dem ersten Prototyp – das Modell ist die *Struktur*, die Simulation das *Experiment*.
 
 ---
 
@@ -132,7 +137,7 @@ Mithilfe von Modellen und Simulationen können wir komplexe Fragen beantworten, 
 **Produktion & Logistik**
 - Was ist der optimale Materialfluss in einer Fabrik?
 - Wie viele AGVs werden für den Takt benötigt?
-- Wie wirkt sich ein Ausfall auf den Durchsatz aus?
+- Wie wirkt sich ein Maschinenausfall auf den gesamten Durchsatz der Linie aus?
 
 </div>
 </div>
@@ -168,7 +173,7 @@ Mithilfe von Modellen und Simulationen können wir komplexe Fragen beantworten, 
 
 **Informatik**
 - Wie ist die Antwortzeit eines Servers unter Last?
-- Wie trainiert man ein autonomes Fahrzeug sicher?
+- Wie trainiert man ein autonomes Fahrzeug sicher und reproduzierbar im Simulator?
 
 </div>
 </div>
@@ -220,7 +225,7 @@ Modelle können nach verschiedenen Kriterien klassifiziert werden:
 Die Wahl des Modelltyps hängt von der Problemstellung und dem zu untersuchenden System ab.
 
 </div>
-<div class="three">
+<div class="two">
 
 ![](./Diagramme/Modell_Arten.svg)
 
@@ -236,10 +241,10 @@ Die Wahl des Modelltyps hängt von der Problemstellung und dem zu untersuchenden
 
 **Statische Modelle**
 - Beschreiben den Zustand eines Systems in einem einzigen Augenblick (im Gleichgewicht).
-- Sind zeitunabhängig ($\frac{d}{dt} = 0$).
+- Sind zeitunabhängig ($\frac{d}{dt} = 0$, also ohne Zeitschritt $\Delta t$).
 - Typische Fragestellung: Wie verformt sich ein Bauteil unter einer konstanten Last?
 - Mathematisch: Algebraische Gleichungen (z. B. lineares Gleichungssystem $K \cdot u = F$).
-- **Beispiel**: Statik eines Fachwerks (Kap. 7).
+- **Beispiel**: Statik eines Fachwerks unter konstanter Last (Kap. 7).
 
 </div>
 <div class="one">
@@ -277,6 +282,8 @@ Die Wahl des Modelltyps hängt von der Problemstellung und dem zu untersuchenden
 </div>
 </div>
 
+> **Kernunterschied:** Kontinuierliche Größen ändern sich glatt für jedes $t \in \mathbb{R}$; diskrete Zustände springen nur an diskreten Zeitpunkten.
+
 ---
 
 ### Kontinuierliche vs. Diskrete Modelle
@@ -310,7 +317,7 @@ Diese Unterscheidung ist vor allem bei **dynamischen Modellen** relevant:
 
 <!-- _class: activity -->
 
-### Mitmach-Impuls (3 Min.): Welcher Modelltyp passt?
+### Frage: Welcher Modelltyp passt zur Systemklasse?
 
 Ordnen Sie diese drei technischen Systeme gemeinsam (oder kurz für sich) den Modellkategorien zu (*statisch/dynamisch*, *kontinuierlich/diskret*, *deterministisch/stochastisch*):
 
@@ -437,7 +444,7 @@ $$y_{k+1} = y_k + \Delta t \cdot f(t_k, y_k), \quad t_{k+1} = t_k + \Delta t$$
 
 <!-- _class: activity -->
 
-### Mitmach-Impuls (3 Min.): Einen Euler-Schritt von Hand rechnen
+### Aufgabe: Expliziten Euler-Schritt von Hand berechnen
 
 Gegeben sei das lineare Abkling-Modell $\dot{y}(t) = -2\,y(t)$ mit Startwert $y_0 = 10$ (analytische Referenz: $y(t) = 10\,e^{-2t}$):
 
@@ -514,11 +521,11 @@ Um DGLs 2. Ordnung im Code einheitlich zu lösen, überführen wir sie in ein Sy
 <div class="columns top">
 <div class="one">
 
-**1. Zustandsraum-Transformation:**
-Ort und Geschwindigkeit bilden zusammen den **Zustandsvektor $\mathbf{x}$** und seine Ableitung `dx`:
+**1. Zustandsraum:** Vektor $\mathbf{x}$ (`state`) & Beschleunigung `accel`:
 $$\mathbf{x} = \begin{pmatrix} x \\ y \\ v_x \\ v_y \end{pmatrix} \implies \dot{\mathbf{x}} = \mathbf{f}(t, \mathbf{x}) = \begin{pmatrix} v_x \\ v_y \\ F_{Rx}/m \\ -g + F_{Ry}/m \end{pmatrix}$$
 ```csharp
-var dx = new KinematicState(v_x, v_y, F_Rx / m, -g + F_Ry / m);
+var state = new KinematicState(t, x, y, v_x, v_y);
+var accel = (F_Rx / m, -g + F_Ry / m);
 ```
 
 </div>
@@ -526,9 +533,14 @@ var dx = new KinematicState(v_x, v_y, F_Rx / m, -g + F_Ry / m);
 
 **2. Heun-Verfahren (RK2, Ordnung $\mathcal{O}(\Delta t^2)$):**
 Mittelt Anfangssteigung $\mathbf{k}_1 = \mathbf{f}(t_k, \mathbf{x}_k)$ und Endsteigung $\mathbf{k}_2$:
-1. *Prädiktor:* $\tilde{\mathbf{x}}_{k+1} = \mathbf{x}_k + \Delta t \cdot \mathbf{k}_1$
+1. *Prädiktor (`pred`):* $\tilde{\mathbf{x}}_{k+1} = \mathbf{x}_k + \Delta t \cdot \mathbf{k}_1$
 2. *Steigung am Ziel:* $\mathbf{k}_2 = \mathbf{f}(t_k + \Delta t, \tilde{\mathbf{x}}_{k+1})$
 3. *Korrektor:* $\mathbf{x}_{k+1} = \mathbf{x}_k + \frac{\Delta t}{2}\left(\mathbf{k}_1 + \mathbf{k}_2\right)$
+
+```csharp
+// Prädiktor-Zustand über Euler-Schritt (dt)
+var pred = StepEuler(state, dt, _ => accel);
+```
 
 </div>
 </div>
@@ -547,19 +559,23 @@ Fällt $y_{k+1} < 0$ unter den Boden, liefert $\tau \in [0, 1]$ den exakten Auft
 $$\tau = \frac{0 - y_k}{y_{k+1} - y_k}, \qquad t_{\text{impact}} = t_k + \tau \Delta t$$
 $$x_{\text{impact}} = x_k + \tau (x_{k+1} - x_k)$$
 
-- **`StepHeun`:** Berechnet Anfangssteigung `k1`, Prädiktor `pred` sowie Endsteigung `k2` und mittelt beide.
+- **`StepHeun`:** Berechnet aus `state` über `accel` die Anfangssteigung `(ax1, ay1)`, den Prädiktor `pred` (`StepEuler`) sowie die Endsteigung `(ax2, ay2)` und mittelt über `CombineHeun`.
 
 </div>
 <div class="one">
 
 ```csharp
 public static KinematicState StepHeun(
-    KinematicState state, double dt)
+    KinematicState state, double dt,
+    Func<KinematicState, (double ax, double ay)> accel)
 {
-    var k1 = ComputeDerivative(state);
-    var pred = state + dt * k1;
-    var k2 = ComputeDerivative(pred);
-    return state + 0.5 * dt * (k1 + k2);
+    // 1. Anfangssteigung & Prädiktor-Zustand
+    var (ax1, ay1) = accel(state);
+    var pred = StepEuler(state, dt, accel);
+
+    // 2. Endsteigung & Korrektor-Mittelung
+    var (ax2, ay2) = accel(pred);
+    return CombineHeun(state, dt, ax1, ay1, ax2, ay2);
 }
 
 // Aufprall bei y_next < 0 (Boden y = 0):
@@ -571,7 +587,7 @@ double xImpact = x_k + tau * (x_next - x_k);
 </div>
 </div>
 
-> **Architektur-Vorteil:** Euler und Heun teilen sich exakt dieselbe Physik-Funktion `ComputeDerivative(state)` – sauber entkoppelt vom Zeitschritt-Löser!
+> **Architektur-Vorteil:** Euler und Heun teilen sich exakt dieselbe Physik-Funktion `accel(state)` – sauber entkoppelt vom Zeitschritt-Löser!
 
 ---
 
@@ -650,6 +666,7 @@ In diesem Kurs lernen wir die Visualisierung entlang von vier komplementären Di
 #### 3D-Szenen & Architektur
 - **3D-Szenen (`SharpGL`, Kap. 5):** Räumliche Kinematik, Roboterzellen und Kamerasteuerung.
 - **Trennungs-Prinzip:** Die Grafikschicht liest nur Zustandsdaten – sie berechnet niemals selbst Physik-Gleichungen!
+- **Performance-Regel:** Bei $> 10\,000$ Elementen pro Frame immer Pixel-Puffer oder GPU-Meshes statt Einzel-Controls wählen.
 
 </div>
 </div>
@@ -695,13 +712,13 @@ Der Begriff wurde maßgeblich von **Dr. Michael Grieves** (University of Michiga
 2. Ein **virtuelles Produkt** im digitalen Raum (Geometrie, Physik & Logik).
 3. Eine bidirektionale **Datenverbindung** zwischen realer und virtueller Welt.
 
-> **Abgrenzung:** Ohne Datenaustausch bleibt es ein statisches *Digital Model*; bei rein unidirektionalem Live-Datenfluss (Physisch $\to$ Virtuell) spricht man vom *Digital Shadow* – erst der bidirektionale Rückkanal macht es zum **Digitalen Zwilling**.
+> **Abgrenzung:** Ohne Austausch bleibt es ein *Digital Model*; bei reinem Live-Zufluss (Physisch $\to$ Virtuell) ein *Digital Shadow* – erst der Rückkanal macht es zum **Digitalen Zwilling**.
 
 ---
 
 <!-- _class: activity -->
 
-### Mitmach-Impuls (3 Min.): CAD-Modell vs. Digitaler Zwilling
+### Frage: CAD-Modell vs. Digitaler Zwilling
 
 Ein Sondermaschinenbauer besitzt ein detailliertes 3D-CAD-Modell einer Förderanlage auf dem Server, während die echte Anlage in der Halle läuft. Diskutieren Sie kurz zu zweit (oder für sich):
 
@@ -732,13 +749,13 @@ Ein Sondermaschinenbauer besitzt ein detailliertes 3D-CAD-Modell einer Förderan
 <div class="columns">
 <div class="two">
 
-- **Physischer Raum**: Hier existiert das reale Objekt (z.B. eine Windkraftanlage, ein Auto, eine Fertigungsstraße). Sensoren erfassen kontinuierlich Daten über seinen Zustand (z.B. Temperatur, Drehzahl, Position).
+- **Physischer Raum**: Reales Objekt (z. B. Anlage, Fahrzeug). Sensoren erfassen laufend Daten (Temperatur, Drehzahl, Position).
 
-- **Virtueller Raum**: Hier existiert das digitale Modell. Es ist eine hochgenaue, multidisziplinäre Repräsentation des physischen Objekts.
+- **Virtueller Raum**: Digitales Modell als präzise, multidisziplinäre Repräsentation des physischen Objekts.
 
-- **Datenverbindung**: Der entscheidende Link.
-    - Daten fließen vom physischen zum virtuellen Objekt ("Digital Twin Instance").
-    - Erkenntnisse, Befehle oder Updates fließen vom virtuellen zum physischen Objekt.
+- **Datenverbindung**: Der entscheidende Link:
+    - Messdaten fließen vom physischen zum virtuellen Objekt (*Digital Twin Instance*).
+    - Erkenntnisse und Befehle fließen vom virtuellen zum physischen Objekt.
 
 </div>
 <div class="one">
@@ -747,6 +764,8 @@ Ein Sondermaschinenbauer besitzt ein detailliertes 3D-CAD-Modell einer Förderan
 
 </div>
 </div>
+
+> **Kernidee:** Ein Digitaler Zwilling bleibt über seinen gesamten Lebenszyklus bidirektional mit dem physischen System gekoppelt.
 
 ---
 
@@ -820,7 +839,8 @@ Der Digitale Zwilling verbindet die Simulation nahtlos über alle drei Lebenszyk
 ![](./Illustrationen/Phase_Produktion_Inbetriebnahme.jpg)
 
 **2. Produktion & Inbetriebnahme**
-- Fertigungsplanung und **Virtuelle Inbetriebnahme** vor Aufbau der realen Anlage.
+- **Virtuelle Inbetriebnahme** vor dem realen Aufbau.
+- Ergebnis: *Virtual Commissioning*.
 
 </div>
 <div class="one">
@@ -828,7 +848,8 @@ Der Digitale Zwilling verbindet die Simulation nahtlos über alle drei Lebenszyk
 ![](./Illustrationen/Phase_Betrieb_Wartung.jpg)
 
 **3. Betrieb & Wartung**
-- *Digital Twin Instance* mit Live-Sensordaten für Prognose und Optimierung.
+- Live-Sensordaten für Prognose und Optimierung.
+- Ergebnis: *Digital Twin Instance*.
 
 </div>
 </div>
@@ -845,7 +866,7 @@ Der Digitale Zwilling verbindet die Simulation nahtlos über alle drei Lebenszyk
 ![](./Illustrationen/Inbetriebnahme_Klassisch.jpg)
 
 **Traditioneller Ansatz**
-1. Mechanik und Elektrik aufbauen.
+1. Mechanik und Elektrik komplett in der Werkshalle aufbauen.
 2. Software-Entwickler kommen zur Baustelle.
 3. Software wird an der realen, teuren und potenziell gefährlichen Anlage getestet und in Betrieb genommen.
 4. Fehlerbehebung ist zeitaufwändig und teuer.
@@ -856,10 +877,10 @@ Der Digitale Zwilling verbindet die Simulation nahtlos über alle drei Lebenszyk
 ![](./Illustrationen/Inbetriebnahme_Modern.jpg)
 
 **Ansatz mit Digitalem Zwilling**
-1. Parallel zum Aufbau der Mechanik wird ein kinematisches Simulationsmodell (Digitaler Zwilling) erstellt.
-2. Software-Entwickler testen die SPS- oder Roboter-Software im Büro gegen das Modell.
-3. 90% der Logikfehler werden gefunden, bevor die reale Anlage überhaupt existiert.
-4. Deutlich kürzere und sicherere Inbetriebnahmezeit vor Ort.
+1. Parallel zur Mechanik entsteht ein kinematisches Simulationsmodell.
+2. Entwickler testen SPS- oder Roboter-Code im Büro gegen das Modell.
+3. 90 % der Logikfehler werden vor dem realen Aufbau gefunden.
+4. Deutlich kürzere und sicherere Inbetriebnahme vor Ort.
 
 </div>
 </div>
@@ -902,11 +923,12 @@ Wie sich der Digitale Zwilling von der frühen Konzeptphase bis in den laufenden
 
 - **Offline (Engineering):** Antriebe, Federn und Kühler virtuell auslegen; SPS-Logik gefahrlos testen; Grenzlasten durchspielen.
 - **Online (Betrieb):** Nicht messbare Innentemperaturen live schätzen; Restlebensdauer prognostizieren; Parameter zurückführen.
+- **Regelkreis (Closed-Loop):** Modellbasierte Sollwerte, Sicherheitsgrenzen und geschätzte Zustandsgrößen in Echtzeit an die SPS-Steuerung zurückführen.
 
 > **Schlüsselprinzip:** Je sauberer Modell, Numerik und Visualisierung getrennt sind, desto leichter wächst der Prototyp zum produktiven Zwilling.
 
 </div>
-<div class="two">
+<div class="one">
 
 ![](./Illustrationen/Digitaler_Zwilling_Simulation.jpg)
 
@@ -934,15 +956,15 @@ Wie sich der Digitale Zwilling von der frühen Konzeptphase bis in den laufenden
 ### Ausblick auf die Kursinhalte
 
 <div class="columns">
-<div class="three">
+<div class="two">
 
-In den folgenden Kapiteln erarbeiten wir zunächst die Werkzeuge und vertiefen anschließend die Modellarten:
+Nach dem Fundament erarbeiten wir zuerst die Werkzeuge und dann die Modellarten:
 
-- **Teil 1 – Visualisierung & Performance (Kap. 2–6):** `WriteableBitmap`, `WPF Canvas`, `ScottPlot 5`, `SharpGL` 3D & Multithreading (`Parallel.For`).
-- **Teil 2 – Simulationsmodelle (Kap. 7–10):** Statische Fachwerke (FEM), kontinuierliche DGLs, ereignisdiskrete DES & hybride Synthese.
-- **Nächster Termin (T02):** Wir starten mit 2D-Pixelgrafik (`WriteableBitmap`) und lösen Wärmeleitung sowie Wellen allokationsfrei auf dem Gitter.
+- **Teil 1 (Kap. 2–6):** `WriteableBitmap`, `WPF Canvas`, `ScottPlot 5`, `SharpGL` 3D & `Parallel.For`.
+- **Teil 2 (Kap. 7–10):** Statische Fachwerke (FEM), kontinuierliche DGLs, DES & hybride Synthese.
+- **Nächster Termin (T02):** 2D-Pixelgrafik (`WriteableBitmap`) mit Wärmeleitung und Wellen auf dem Gitter.
 
-> **Brücke:** Das Grundgerüst aus Euler-Zeitschritt und sauberer Modell-View-Trennung nehmen wir direkt in Termin 2 mit.
+> **Brücke:** Euler-Zeitschritt und Modell-View-Trennung nehmen wir direkt in Termin 2 mit.
 
 </div>
 <div class="two">
@@ -963,7 +985,7 @@ In den folgenden Kapiteln erarbeiten wir zunächst die Werkzeuge und vertiefen a
 <div class="columns">
 <div class="two">
 
-#### Stufe 2 – Track A: Industrie & Mechatronik
+#### Stufe 2 – Track A: Hydraulikzylinder-Endlagendämpfung
 **Hydraulikzylinder-Endlagendämpfung (`A.1`–`A.4`)**
 - $m \ddot{x} = F_{\text{vor}} - F_{\text{dämpf}}(x,v) - F_{\text{anschlag}}(x)$
 - Nichtlineare viskose & Blendenreibung
@@ -974,13 +996,13 @@ In den folgenden Kapiteln erarbeiten wir zunächst die Werkzeuge und vertiefen a
 </div>
 <div class="two">
 
-#### Stufe 2 – Track B: Simulation Game
+#### Stufe 2 – Track B: Retro Artillery Duel
 **Retro Artillery Duel mit Newton-Drag (`B.1`–`B.4`)**
 - $\ddot{\mathbf{r}} = \mathbf{g} - \frac{\rho c_{\text{w}} A}{2m} \|\mathbf{v}_{\text{rel}}\| \mathbf{v}_{\text{rel}}$
 - Stochastischer Wind $\vec{w} = [w_x, 0]^\top$
 - Nichtlineares Terrain $y_{\text{terrain}}(x)$
 - **Bodenkollision:** Schnittpunkt-Interpolation
-- **KI-Zielrechner:** Schusswinkel-Finder & ASCII-Plot
+- **KI-Zielrechner:** Schusswinkel-Finder, Streuung & ASCII-Plot im Terminal
 
 </div>
 </div>

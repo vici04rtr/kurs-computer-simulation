@@ -175,8 +175,8 @@ function lintSectionDeck(markdownPath) {
   let frontalMinutesStreak = 0;
   const chapNumMatchEarly = deckName.match(/^(\d+)_/);
   const chapNumEarly = chapNumMatchEarly ? parseInt(chapNumMatchEarly[1], 10) : -1;
-  const strictRhythm = chapNumEarly <= 2 || chapNumEarly >= 6;
-  const STRICT_FULLBLEED_CHAPTERS = new Set([0, 1, 2, 6]);
+  const strictRhythm = chapNumEarly <= 5 || chapNumEarly >= 6;
+  const STRICT_FULLBLEED_CHAPTERS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]);
   const strictFullBleed = STRICT_FULLBLEED_CHAPTERS.has(chapNumEarly);
 
   slides.forEach((slide, idx) => {
@@ -209,14 +209,6 @@ function lintSectionDeck(markdownPath) {
         });
       }
 
-      // Background check (erlaubt '![bg right](...)' und Full-Bleed '![bg](...)')
-      if (strictFullBleed && /!\[bg\s+right/i.test(slide)) {
-        issues.push({
-          slideNum,
-          type: 'LEGACY_BG_SPLIT',
-          message: `Abschnitt ${secNum} [${secTitle}] nutzt noch '![bg right]' statt Full-Bleed '![bg](...)'.`
-        });
-      }
       const bgMatch = slide.match(/!\[bg(?:\s+right)?[^\]]*\]\(([^)]+)\)/i);
       if (!bgMatch) {
         issues.push({
@@ -404,9 +396,9 @@ function lintSectionDeck(markdownPath) {
     } else if (/<!--\s*_class:\s*activity\s*-->/i.test(slide)) {
       slideMins = 3.0;
       contentSlideCount++;
-    } else if (chapterMatch || sectionMatch || /^#\s+Zusammenfassung/im.test(slide)) {
+    } else if (chapterMatch || sectionMatch || /^#\s+Zusammenfassung/im.test(slide) || /<!--\s*_class:\s*appendix\s*-->/i.test(slide)) {
       slideMins = 0.5;
-    } else if (/###\s+(?:Rückblick\s*&\s*Brücke|Einordnung\s*&\s*Rückblick|Brücke\s*&\s*Rückblick)/i.test(slide)) {
+    } else if (/###\s+Kontext\s*&\s*Einordnung:/i.test(slide)) {
       slideMins = 2.0;
       contentSlideCount++;
     } else if (/###\s+.*(?:Blick unter die Haube|Herleitung|Mathematik|Kontrast)/i.test(slide) || (/!\[[^\]]*\]\(\.\/Diagramme\/[^)]+\.svg\)/i.test(slide) && /\$\$[\s\S]+?\$\$/.test(slide))) {
@@ -426,6 +418,13 @@ function lintSectionDeck(markdownPath) {
       if (isAct) {
         activityCount++;
         frontalMinutesStreak = 0;
+        if (!/^###\s+(?:Frage|Aufgabe):\s+/m.test(slide)) {
+          issues.push({
+            slideNum,
+            type: 'ACTIVITY_TITLE_SCHEMA',
+            message: `activity-Folie ${slideNum} muss mit '### Frage: ...' oder '### Aufgabe: ...' beginnen.`
+          });
+        }
         const nextSlide = slides[idx + 1] || '';
         if (!/<!--\s*_class:\s*solution\s*-->/i.test(nextSlide)) {
           targetActArr.push({
@@ -522,13 +521,13 @@ function lintSectionDeck(markdownPath) {
     if (firstSec && chapSlideIdx !== -1) {
       const preSecSlides = slides.slice(chapSlideIdx + 1, firstSec.slideNum - 1);
       const bridgeSlide = preSecSlides.find(sl =>
-        /###\s+(?:Rückblick\s*&\s*Brücke|Einordnung\s*&\s*Rückblick|Brücke\s*&\s*Rückblick)/i.test(sl)
+        /###\s+Kontext\s*&\s*Einordnung:/i.test(sl)
       );
       if (!bridgeSlide) {
         issues.push({
           slideNum: firstSec.slideNum,
           type: 'MISSING_BRIDGE_SLIDE',
-          message: `Vor Abschnitt ${chapNum}.1 (nach Kapitel-Opener/Quiz/Showcase) fehlt die dedizierte Einstiegs-/Brückenfolie ('### Rückblick & Brücke: ...').`
+          message: `Vor Abschnitt ${chapNum}.1 (nach Kapitel-Opener/Quiz/Showcase) fehlt die dedizierte Brückenfolie ('### Kontext & Einordnung: ...').`
         });
       } else if (!/!\[[^\]]*\]\(\.\/Diagramme\/[^)]+\.svg\)/i.test(bridgeSlide)) {
         const bIdx = slides.indexOf(bridgeSlide);
@@ -557,7 +556,7 @@ function lintSectionDeck(markdownPath) {
 
   // 6. Abschnitts-Mindestgröße & Ausgewogenheit prüfen (ab Kap. 06 als Fehler, 00-05 als Warnung)
   if (actualSectionSlides.length > 0) {
-    const summaryIdx = slides.findIndex(sl => /^#\s+Zusammenfassung/im.test(sl));
+    const summaryIdx = slides.findIndex(sl => /^#{1,3}\s+Zusammenfassung/im.test(sl));
     const endBound = summaryIdx !== -1 ? summaryIdx + 1 : slides.length + 1;
     const secCounts = actualSectionSlides.map((sec, idx) => {
       const nextSlideNum = idx + 1 < actualSectionSlides.length ? actualSectionSlides[idx + 1].slideNum : endBound;
@@ -633,6 +632,182 @@ function lintSectionDeck(markdownPath) {
         type: 'TIME_BUDGET_EXCEEDED',
         message: `Geschätzte Vortragszeit ~${estimatedMinutes.toFixed(1)} Min. überschreitet Netto-Budget von ${budgetMinutes} Min.${hasQuiz ? ' (Quiz-Termin)' : ''}.`
       });
+    }
+  }
+
+  // 8. Anhänge (Anhang A, B, ...) & Markdown-Referenz-Integrität
+  const folienDir = path.dirname(markdownPath);
+  const chapterDir = path.dirname(folienDir);
+  const konzeptPath = path.join(chapterDir, 'Konzept.md');
+  const konzeptContent = fs.existsSync(konzeptPath) ? fs.readFileSync(konzeptPath, 'utf8') : '';
+  const mainDeckText = fs.readFileSync(markdownPath, 'utf8');
+
+  const appendixFiles = fs.readdirSync(folienDir)
+    .filter(f => /^Folien_Anhang_.*\.md$/i.test(f))
+    .sort();
+
+  const seenLetters = [];
+  appendixFiles.forEach((anhFile, idx) => {
+    const m = anhFile.match(/^Folien_Anhang_([A-Z])_[A-Za-z0-9_]+\.md$/);
+    if (!m) {
+      issues.push({
+        slideNum: 0,
+        type: 'APPENDIX_NAMING',
+        message: `Anhang '${anhFile}' entspricht nicht dem Schema 'Folien_Anhang_<Buchstabe>_<Thema>.md' (z.B. Folien_Anhang_A_...).`
+      });
+      return;
+    }
+    const letter = m[1];
+    const expectedLetter = String.fromCharCode(65 + idx);
+    if (letter !== expectedLetter) {
+      issues.push({
+        slideNum: 0,
+        type: 'APPENDIX_SEQUENCE',
+        message: `Anhang '${anhFile}' hat Buchstabe '${letter}', erwartet wird lückenlos '${expectedLetter}'.`
+      });
+    }
+    seenLetters.push(letter);
+
+    const anhPath = path.join(folienDir, anhFile);
+    const anhText = fs.readFileSync(anhPath, 'utf8');
+    if (!new RegExp(`Anhang\\s+${letter}\\b`, 'i').test(anhText)) {
+      issues.push({
+        slideNum: 0,
+        type: 'APPENDIX_HEADER_MISSING_LETTER',
+        message: `Anhang '${anhFile}' muss im Header/Titel explizit 'Anhang ${letter}' enthalten.`
+      });
+    }
+
+    // Prüfe einheitliche Anhang-Struktur: Titelfolie (h1 + Bullets) -> Abschnitts-Opener (h2: X.k + bg + Standard-Satz) -> Inhaltsfolien (h3)
+    const anhBody = anhText.replace(/^---[\s\S]*?---\s*\r?\n/, '');
+    const anhSlides = anhBody.split(/\r?\n---\s*\r?\n/);
+    const anhTitleSlide = anhSlides[0] || '';
+    if (!/^#\s+.*Anhang\s+/im.test(anhTitleSlide) || /^##\s+/m.test(anhTitleSlide) || !/^-\s+/m.test(anhTitleSlide)) {
+      issues.push({
+        slideNum: 0,
+        type: 'APPENDIX_TITLE_SCHEMA',
+        message: `Anhang '${anhFile}' Titelfolie muss '# ... Anhang ${letter}: ...' + Einleitung + Überblicks-Bullets (ohne '##'-Untertitel) verwenden.`
+      });
+    }
+    let seenAnhSection = false;
+    let expectedAnhSec = 1;
+    for (let sIdx = 1; sIdx < anhSlides.length; sIdx++) {
+      const slNoCode = anhSlides[sIdx].replace(/```[\s\S]*?```/g, '');
+      const h2Match = slNoCode.match(/^##\s+(.+)$/m);
+      const h3Match = slNoCode.match(/^###\s+(.+)$/m);
+      if (h2Match) {
+        const secMatchAnh = h2Match[1].trim().match(new RegExp(`^${letter}\\.(\\d+):\\s+`));
+        if (!secMatchAnh) {
+          issues.push({
+            slideNum: 0,
+            type: 'APPENDIX_SECTION_NUMBERING',
+            message: `Anhang '${anhFile}' Folie ${sIdx + 1}: '## ${h2Match[1].trim()}' muss mit '## ${letter}.${expectedAnhSec}: ' beginnen.`
+          });
+        } else if (parseInt(secMatchAnh[1], 10) !== expectedAnhSec) {
+          issues.push({
+            slideNum: 0,
+            type: 'APPENDIX_SECTION_SEQUENCE',
+            message: `Anhang '${anhFile}' Folie ${sIdx + 1}: Abschnitt '${letter}.${secMatchAnh[1]}' erwartet lückenlos '${letter}.${expectedAnhSec}'.`
+          });
+        }
+        expectedAnhSec++;
+        seenAnhSection = true;
+        const bgMatchAnh = anhSlides[sIdx].match(/!\[bg[^\]]*\]\(([^)]+)\)/i);
+        if (!bgMatchAnh) {
+          issues.push({
+            slideNum: 0,
+            type: 'APPENDIX_SECTION_MISSING_BG',
+            message: `Anhang '${anhFile}' Folie ${sIdx + 1}: Abschnitts-Opener benötigt '![bg](./Illustrationen/...)'.`
+          });
+        } else {
+          const bgAbs = path.resolve(folienDir, bgMatchAnh[1]);
+          if (!fs.existsSync(bgAbs)) {
+            issues.push({
+              slideNum: 0,
+              type: 'APPENDIX_SECTION_MISSING_BG_FILE',
+              message: `Anhang '${anhFile}' Folie ${sIdx + 1}: Hintergrundbild '${bgMatchAnh[1]}' nicht gefunden.`
+            });
+          }
+        }
+        if (!/Dieser Abschnitt umfasst die folgenden Inhalte:/i.test(slNoCode)) {
+          issues.push({
+            slideNum: 0,
+            type: 'APPENDIX_SECTION_MISSING_INTRO',
+            message: `Anhang '${anhFile}' Folie ${sIdx + 1}: Abschnitts-Opener benötigt den Standardsatz 'Dieser Abschnitt umfasst die folgenden Inhalte:'.`
+          });
+        }
+      } else if (h3Match && !seenAnhSection) {
+        issues.push({
+          slideNum: 0,
+          type: 'APPENDIX_H3_BEFORE_H2',
+          message: `Anhang '${anhFile}' Folie ${sIdx + 1}: '###'-Folie direkt nach Titelfolie ohne vorherigen '## ${letter}.1:'-Abschnitt.`
+        });
+      }
+    }
+    if (expectedAnhSec === 1) {
+      issues.push({
+        slideNum: 0,
+        type: 'APPENDIX_MISSING_SECTIONS',
+        message: `Anhang '${anhFile}' benötigt mindestens einen '## ${letter}.1: ...'-Abschnitt (Hierarchie h1 -> h2 -> h3).`
+      });
+    }
+    if (!mainDeckText.includes(anhFile)) {
+      issues.push({
+        slideNum: 0,
+        type: 'ORPHAN_APPENDIX',
+        message: `Anhang '${anhFile}' wird in 'Folien.md' nirgends referenziert.`
+      });
+    } else {
+      const hasContentSlideRef = slides.some(sl => {
+        const isFrame = /<!--\s*_class:\s*(?:title|showcase|recap|summary|appendix|outlook|homework)\s*-->/i.test(sl);
+        const isOpener = /^#{1,2}\s+/m.test(sl.replace(/```[\s\S]*?```/g, ''));
+        return !isFrame && !isOpener && sl.includes(anhFile);
+      });
+      if (!hasContentSlideRef) {
+        issues.push({
+          slideNum: 0,
+          type: 'APPENDIX_MISSING_CONTENT_LINK',
+          message: `Anhang '${anhFile}' muss auf mindestens einer normalen Inhaltsfolie in 'Folien.md' verlinkt sein.`
+        });
+      }
+    }
+    if (konzeptContent && !konzeptContent.includes(anhFile)) {
+      issues.push({
+        slideNum: 0,
+        type: 'APPENDIX_NOT_IN_KONZEPT',
+        message: `Anhang '${anhFile}' fehlt im Steckbrief 'Konzept.md' unter Foliensätze.`
+      });
+    }
+  });
+
+  if (appendixFiles.length > 0) {
+    const hasAppendixSlide = slides.some(sl => /<!--\s*_class:\s*appendix\s*-->/i.test(sl));
+    if (!hasAppendixSlide) {
+      issues.push({
+        slideNum: 0,
+        type: 'MISSING_APPENDIX_SLIDE',
+        message: `Kapitel hat ${appendixFiles.length} Anhang/Anhänge, es fehlt jedoch eine '<!-- _class: appendix -->'-Highlight-Folie nach der Zusammenfassung.`
+      });
+    }
+  }
+
+  // Prüfe alle relativen .md-Links in Folien.md und allen Anhängen auf Existenz
+  const filesToCheckLinks = ['Folien.md', ...appendixFiles];
+  for (const relFile of filesToCheckLinks) {
+    const absFile = path.join(folienDir, relFile);
+    const textNoCode = fs.readFileSync(absFile, 'utf8').replace(/```[\s\S]*?```/g, '');
+    const linkRe = /(?<!!)\[([^\]]+)\]\(((?!https?:\/\/)[^)\s]+\.md)(?:#[^)\s]*)?\)/gi;
+    let lm;
+    while ((lm = linkRe.exec(textNoCode)) !== null) {
+      const targetRel = lm[2];
+      const targetAbs = path.resolve(folienDir, targetRel);
+      if (!fs.existsSync(targetAbs)) {
+        issues.push({
+          slideNum: 0,
+          type: 'BROKEN_MD_LINK',
+          message: `Toter Link in '${relFile}': '[${lm[1]}](${targetRel})' (Ziel nicht gefunden).`
+        });
+      }
     }
   }
 

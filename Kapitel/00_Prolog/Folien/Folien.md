@@ -87,7 +87,7 @@ Darstellung von Zahlen ($b \in \{2, 10, 16\}$) und Text im Arbeitsspeicher:
 - **ASCII (7 Bit) vs. ANSI (8 Bit):** Basiszeichen (`'A'` = `0x41`) vs. fehleranfällige regionale Codepages
 - **UTF-8 (1–4 Byte):** Rückwärtskompatibel zu ASCII (`'ä'` = `0xC3 0xA4`), Standard für `.cs`, `.md` und `.xml`
 
-> **Praxis:** In `WriteableBitmap` (Kap. 2) kodieren wir Pixel direkt als `int`, und alle Kursdateien nutzen UTF-8.
+> **Praxis:** In `WriteableBitmap` (Kap. 2) kodieren wir Pixel als `int`; alle Kursdateien nutzen UTF-8.
 
 ---
 
@@ -188,7 +188,7 @@ Umsetzung von Modell und Numerik in wartbare Echtzeitanwendungen:
 
 <!-- _class: activity -->
 
-### Kurze Reflexion: Ihr eigenes Lernziel (2 Min.)
+### Frage: Ihr persönliches Lernziel für das Semester
 
 Überlegen Sie kurz für sich (oder im kurzen Austausch mit Ihrem Nachbarn), welche Schwerpunkte Sie setzen möchten:
 
@@ -228,7 +228,7 @@ Die ersten sechs Termine bauen Ihren C#- und Visualisierungs-Werkzeugkasten Schr
 <div class="two">
 
 #### Telemetrie, 3D & Parallelität
-- **T04:** [Telemetrie & ScottPlot 5](../../04_Telemetrie_und_ScottPlot/Folien/) – *Live-Kurven, Phasenportraits & Signal-Analyse.*
+- **T04:** [Telemetrie & ScottPlot 5](../../04_Telemetrie_und_ScottPlot/Folien/) – *Live-Kurven, Phasenportraits, Online-Statistik & Signal-Analyse.*
 - **T05:** [3D-OpenGL & Szenengraph](../../05_3D_OpenGL_Szenengraph/Folien/) – *Hierarchische Transformationen (`SharpGL`) & Quiz 2.*
 - **T06:** [Multithreading & TPL](../../06_Multithreading_und_TPL/Folien/) – *`Parallel.For`, `Task.Run` & UI-Entkopplung.*
 
@@ -262,10 +262,11 @@ Wie die beiden Semesterhälften nahtlos ineinandergreifen:
 <div class="two">
 
 #### Phase 1: Werkzeugkasten (T01–T06)
-- Schnelle 2D-/3D-Ausgabe ohne GC-Ruckler
+- Schnelle 2D-/3D-Ausgabe ohne GC-Ruckler (`WriteableBitmap`, `WPF Canvas` & OpenGL `SharpGL`)
 - Live-Telemetrie & sichere UI-Entkopplung
 - Saubere Trennung zwischen Modell und View
 - Unit-Tests & analytische Kontrollrechnungen
+- Multi-Core-Parallelisierung mit `Parallel.For`
 
 </div>
 <div class="two">
@@ -274,6 +275,7 @@ Wie die beiden Semesterhälften nahtlos ineinandergreifen:
 - Statik, ODEs, ereignisdiskrete & hybride Systeme
 - Kombination aller Verfahren im Digitalen Zwilling
 - Bewusste Wahl von Modellart und Löser
+- Kalibrierung mit realen Mess- und Sensordaten
 - Reflexion im abschließenden Modellwahl-Leitfaden
 
 </div>
@@ -302,7 +304,7 @@ Dieser Block umfasst die Organisation und Beurteilung der Lehrveranstaltung:
 
 Die Lehrveranstaltung ist eine **Integrierte Lehrveranstaltung (ILV)** mit 3 ECTS (75 h Workload):
 
-- **Interaktive Vorlesung (100–115 Min.):** Grundlagen, C#-Code & Impulse *(T01: 130 Min.; Quiz-Termine: 100 Min.)*.
+- **Interaktive Vorlesung (100–115 Min.):** Grundlagen, C#-Code & kurze Impulse.
 - **Hausübung Stufe 1 (~60 min):** Gemeinsames Fundament mit automatisierten Unit-Tests (`1.1`–`1.4`).
 - **Hausübung Stufe 2 (1 Woche):** Autonome Erweiterung im 2er-Team (`Track A` vs. `Track B`).
 - **Live-Showcase (15 Min.):** Beamer-Vorführung, Code-Inspection und Stresstest.
@@ -346,7 +348,7 @@ Für die vertiefenden Laboraufgaben (Stufe 2) wählen Sie im 2er-Team frei zwisc
 
 <!-- _class: activity -->
 
-### Kurzer Check-In: Ihr Wunsch-Track (2 Min.)
+### Frage: Welcher Track passt zu Ihren Interessen?
 
 Bevor wir auf das Notenmodell blicken, eine kurze Einschätzung für Sie selbst (gern im kurzen Austausch mit dem Nachbarn):
 
@@ -366,7 +368,7 @@ Bevor wir auf das Notenmodell blicken, eine kurze Einschätzung für Sie selbst 
 
 Transparente Beurteilung von Theorie, Code-Praxis und Live-Verteidigung:
 
-- **Säule 1 (40 %):** 4 Moodle-Präsenzquizzes à 10 % in den Terminen T03, T05, T08 und T10 (Fehlerdiagnose, CFL-Stabilität, Code-Mutationen).
+- **Säule 1 (40 %):** 4 Präsenzquizzes à 10 % in den Terminen T03, T05, T08, T10 (Diagnose, Stabilität, Code).
 - **Säule 2a (40 %):** 10 wöchentliche Hausübungen à 4 % (Stufe 1 + gewählter Track A oder B).
 - **Säule 2b (20 %):** Rotierende Live-Vorführung, Code-Erklärung & Parameter-Stresstest am Beamer.
 
@@ -392,7 +394,7 @@ Zu Beginn jedes Folgetermins demonstrieren zwei zufällig ausgewählte Teams ihr
 <div class="two">
 
 #### Live-Demonstration & Stresstest
-- **Live-Demonstration:** Flüssig laufende Simulation ($\ge 30\,\text{FPS}$) im Hörsaal.
+- **Live-Demonstration:** Flüssig laufende Simulation ($\ge 30\,\text{FPS}$) mit Echtzeit-Parameteränderung im Hörsaal.
 - **Code-Inspection:** Exakte Begründung jeder Codezeile (kein blindes „Vibe Coding“!).
 - **Live-Parameter-Stresstest:** Ad-hoc-Modifikation (z. B. Schrittweite verzehnfachen).
 
