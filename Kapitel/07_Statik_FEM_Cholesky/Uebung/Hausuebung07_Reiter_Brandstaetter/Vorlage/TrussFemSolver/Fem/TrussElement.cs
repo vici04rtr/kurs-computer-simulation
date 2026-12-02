@@ -37,8 +37,8 @@ namespace TrussFemSolver.Fem
         public double Area { get; set; }          // A in m^2
 
         /// <summary>
-        /// Flächenträgheitsmoment I in m^4 (für den Euler-Knicknachweis, Stufe 2 Track A).
-        /// 0 = nicht angegeben -> kein Knicknachweis möglich.
+        /// Flächenträgheitsmoment I in m^4 für den Euler-Knicknachweis (Stufe 2, Track A).
+        /// 0 = nicht angegeben -> kein Knicknachweis (N_knick = +Unendlich).
         /// </summary>
         public double MomentOfInertia { get; set; }
 
@@ -119,7 +119,7 @@ namespace TrussFemSolver.Fem
 
         /// <summary>
         /// Kritische Euler-Knicklast des beidseitig gelenkig gelagerten Stabes (Euler-Fall 2):
-        /// N_knick = pi^2 * E * I / L^2.  Ohne Trägheitsmoment (I = 0) -> +Unendlich.
+        /// N_knick = pi^2 * E * I / L^2. Ohne Trägheitsmoment (I = 0) -> +Unendlich.
         /// </summary>
         public double ComputeEulerBucklingLoad()
         {

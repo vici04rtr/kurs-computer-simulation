@@ -49,7 +49,7 @@ namespace TrussFemSolver.Fem
         }
 
         /// <summary>
-        /// Setzt alle äußeren Lasten auf 0 (z. B. vor jedem Schritt der Wanderlast).
+        /// Setzt alle äußeren Lasten auf 0 (vor jedem Schritt der Wanderlast).
         /// </summary>
         public void ClearExternalForces()
         {

@@ -1,10 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace TrussFemSolver.Fem
 {
-    /// <summary>Ergebnis eines Laststellungs-Schritts der Wanderlast (Track A).</summary>
+    /// <summary>Ergebnis einer Laststellung der Wanderlast (Track A).</summary>
     public record CraneStepResult(
         double X,
         FemSolution Solution,
@@ -17,7 +16,7 @@ namespace TrussFemSolver.Fem
     /// <summary>
     /// Stufe 2 / Track A: Portalkran-Fachwerkträger (Pratt-Fachwerk) mit wandernder Laufkatze.
     /// Spannweite 24 m, Höhe 3 m, 8 Felder à 3 m -> 18 Knoten, 33 Stäbe.
-    /// Statisch bestimmt: 2*18 = 33 + 3 (Festlager + Loselager).
+    /// Statisch bestimmt: 2*18 = 36 = 33 Stäbe + 3 Lagerreaktionen (Festlager + Loselager).
     /// Querschnitt: Kreisrohr D = 80 mm, t = 5 mm, E = 210 GPa.
     /// </summary>
     public static class PortalCraneModel
@@ -32,10 +31,12 @@ namespace TrussFemSolver.Fem
         public const double WallThickness = 0.005;
 
         public static readonly double InnerDiameter = OuterDiameter - 2.0 * WallThickness;
-        /// <summary>A = pi/4 (D^2 - d^2)</summary>
+
+        /// <summary>A = pi/4 * (D^2 - d^2)</summary>
         public static readonly double Area =
             Math.PI / 4.0 * (OuterDiameter * OuterDiameter - InnerDiameter * InnerDiameter);
-        /// <summary>I = pi/64 (D^4 - d^4)</summary>
+
+        /// <summary>I = pi/64 * (D^4 - d^4)</summary>
         public static readonly double Inertia =
             Math.PI / 64.0 * (Math.Pow(OuterDiameter, 4) - Math.Pow(InnerDiameter, 4));
 
@@ -46,9 +47,9 @@ namespace TrussFemSolver.Fem
         public static int TopNode(int i) => Panels + 1 + i;
 
         /// <summary>
-        /// Erzeugt die Tragwerkstopologie ohne Last.
+        /// Erzeugt die Tragwerkstopologie ohne Last (Arbeitspaket A.1).
         /// Knoten 0..8 = Untergurt, 9..17 = Obergurt.
-        /// Stäbe: 8 Untergurt, 8 Obergurt, 9 Pfosten, 8 Diagonalen (zur Feldmitte hin fallend).
+        /// Stäbe: S1..S8 Untergurt, S9..S16 Obergurt, S17..S25 Pfosten, S26..S33 Diagonalen (zur Feldmitte fallend).
         /// </summary>
         public static GlobalStiffnessMatrix Create()
         {
@@ -70,7 +71,7 @@ namespace TrussFemSolver.Fem
                 else Bar(BottomNode(i), TopNode(i + 1));
             }
 
-            // Lager: Festlager links unten, Loselager rechts unten (exakte Partitionierung, kein Penalty)
+            // Lager: Festlager unten links, Loselager unten rechts (exakte Partitionierung, kein Penalty)
             model.FixDof(model.Nodes[BottomNode(0)].DofX);
             model.FixDof(model.Nodes[BottomNode(0)].DofY);
             model.FixDof(model.Nodes[BottomNode(Panels)].DofY);
@@ -79,7 +80,7 @@ namespace TrussFemSolver.Fem
         }
 
         /// <summary>
-        /// Feld, in dem die Laufkatze steht, und Interpolationsparameter xi in [0,1].
+        /// Feld, in dem die Laufkatze steht: linker und rechter Obergurtknoten sowie Interpolationsparameter xi in [0,1].
         /// </summary>
         public static (int LeftTopNode, int RightTopNode, double Xi) LocateTrolley(double x)
         {
@@ -90,7 +91,7 @@ namespace TrussFemSolver.Fem
         }
 
         /// <summary>
-        /// Leitet die Laufkatzenlast linear auf die beiden benachbarten Obergurtknoten ein
+        /// Arbeitspaket A.2: Leitet die Laufkatzenlast linear auf die beiden benachbarten Obergurtknoten ein
         /// (alle anderen Lasten werden gelöscht). fy ist vorzeichenbehaftet (negativ = nach unten).
         /// </summary>
         public static void ApplyTravellingLoad(GlobalStiffnessMatrix model, double x, double fy)
@@ -102,7 +103,7 @@ namespace TrussFemSolver.Fem
         }
 
         /// <summary>
-        /// Ein Schritt der Wanderlast: Last einleiten, via Cholesky lösen, Stabkräfte und Knicknachweis auswerten.
+        /// Ein Schritt der Wanderlast: Last einleiten, via Cholesky lösen, Stabkräfte und Euler-Knicknachweis (A.4) auswerten.
         /// </summary>
         public static CraneStepResult AnalyseStep(GlobalStiffnessMatrix model, double x, double fy)
         {

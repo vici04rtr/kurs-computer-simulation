@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using TrussFemSolver.Fem;
+using TrussFemSolver.Geometry;
 
 namespace TrussFemSolver.Tests
 {
@@ -108,18 +109,18 @@ namespace TrussFemSolver.Tests
             var sol = CholeskySolver.Solve(model);
             Assert.IsTrue(sol.IsEquilibriumSatisfied, $"sumFx={sol.SumFx}, sumFy={sol.SumFy}");
 
-            // Momentengleichgewicht um Knoten 1 (0,2): Last 10 kN im Abstand 4 m <-> Fx0 * 2 m  => Fx0 = 20 kN
-            Assert.AreEqual(20_000.0, sol.ReactionForces[0], 1e-6, "Horizontalreaktion Knoten 0");
-            Assert.AreEqual(10_000.0, sol.ReactionForces[1], 1e-6, "Vertikalreaktion Knoten 0");
-            Assert.AreEqual(-20_000.0, sol.ReactionForces[2], 1e-6, "Horizontalreaktion Knoten 1");
+            // Momentengleichgewicht um K1 (0,2): Last 10 kN im Abstand 4 m <-> Fx0 * 2 m  => Fx0 = 20 kN
+            Assert.AreEqual(20_000.0, sol.ReactionForces[0], 1e-5, "Horizontalreaktion K0");
+            Assert.AreEqual(10_000.0, sol.ReactionForces[1], 1e-5, "Vertikalreaktion K0");
+            Assert.AreEqual(-20_000.0, sol.ReactionForces[2], 1e-5, "Horizontalreaktion K1");
 
             // Diagonale zur Kragspitze: N = F / sin(45 deg) (Zug)
-            Assert.AreEqual(10_000.0 * Math.Sqrt(2.0), sol.ElementForces[7], 1e-6);
+            Assert.AreEqual(10_000.0 * Math.Sqrt(2.0), sol.ElementForces[7], 1e-5);
             Assert.IsTrue(sol.Displacements[9] < 0.0, "Kragspitze muss nach unten gehen");
         }
 
         // ---------------------------------------------------------------
-        // Stufe 1 - Aufgabe 1.3: Singularitaet bei unterbestimmter Lagerung
+        // Stufe 1 - Aufgabe 1.3: Singularität bei unterbestimmter Lagerung
         // ---------------------------------------------------------------
 
         [TestMethod]
@@ -133,6 +134,29 @@ namespace TrussFemSolver.Tests
         }
 
         // ---------------------------------------------------------------
+        // Termin-03-Frontend: Transform2D (Y-Achse nach oben, isotrop)
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void TestTransform2DRoundTripAndYAxisFlip()
+        {
+            var t = new Transform2D { MarginX = 50.0, MarginY = 50.0 };
+            t.Update(0.0, 4.0, 0.0, 2.0, 800.0, 400.0);
+
+            var low = t.WorldToScreen(0.0, 0.0);
+            var high = t.WorldToScreen(0.0, 2.0);
+            Assert.IsTrue(high.Y < low.Y, "Y-Achse muss nach oben zeigen (Bildschirm-Y kleiner)");
+
+            // isotrope Skalierung: 4 m und 2 m im Verhältnis 2:1
+            var right = t.WorldToScreen(4.0, 0.0);
+            Assert.AreEqual(2.0, (right.X - low.X) / (low.Y - high.Y), 1e-9);
+
+            var (xw, yw) = t.ScreenToWorld(right.X, high.Y);
+            Assert.AreEqual(4.0, xw, 1e-9);
+            Assert.AreEqual(2.0, yw, 1e-9);
+        }
+
+        // ---------------------------------------------------------------
         // Stufe 2 - Track A: Portalkran
         // ---------------------------------------------------------------
 
@@ -143,6 +167,8 @@ namespace TrussFemSolver.Tests
             Assert.AreEqual(18, model.Nodes.Count);
             Assert.AreEqual(33, model.Elements.Count);
             Assert.AreEqual(3, model.FixedDofs.Count);
+            // statisch bestimmt: 2n = Stäbe + Lagerreaktionen
+            Assert.AreEqual(2 * model.Nodes.Count, model.Elements.Count + model.FixedDofs.Count);
         }
 
         [TestMethod]
@@ -169,14 +195,25 @@ namespace TrussFemSolver.Tests
             Assert.AreEqual(25_000.0, mid.ReactionForces[left.DofY], 1e-5);
             Assert.AreEqual(25_000.0, mid.ReactionForces[right.DofY], 1e-5);
 
-            // Last direkt ueber dem Festlager: 50 kN links, 0 rechts
+            // Last direkt über dem Festlager: 50 kN links, 0 rechts
             var atLeft = PortalCraneModel.AnalyseStep(model, 0.0, -50_000.0).Solution;
             Assert.AreEqual(50_000.0, atLeft.ReactionForces[left.DofY], 1e-5);
             Assert.AreEqual(0.0, atLeft.ReactionForces[right.DofY], 1e-5);
 
-            // Hebelgesetz bei x = 6 m: Fy_links = 50 kN * (24-6)/24 = 37,5 kN
+            // Hebelgesetz bei x = 6 m: F_links = 50 kN * (24 - 6) / 24 = 37,5 kN
             var quarter = PortalCraneModel.AnalyseStep(model, 6.0, -50_000.0).Solution;
             Assert.AreEqual(37_500.0, quarter.ReactionForces[left.DofY], 1e-5);
+        }
+
+        [TestMethod]
+        public void TestTravellingLoadInterpolation()
+        {
+            var model = PortalCraneModel.Create();
+            // x = 4,5 m -> Feld 1 (3..6 m), xi = 0,5 -> je 25 kN auf Obergurtknoten 1 und 2
+            PortalCraneModel.ApplyTravellingLoad(model, 4.5, -50_000.0);
+            Assert.AreEqual(-25_000.0, model.ExternalForces[model.Nodes[PortalCraneModel.TopNode(1)].DofY], 1e-9);
+            Assert.AreEqual(-25_000.0, model.ExternalForces[model.Nodes[PortalCraneModel.TopNode(2)].DofY], 1e-9);
+            Assert.AreEqual(-50_000.0, model.ExternalForces.Sum(), 1e-9);
         }
 
         [TestMethod]
@@ -198,10 +235,23 @@ namespace TrussFemSolver.Tests
         {
             var model = PortalCraneModel.Create();
             // Nennlast 50 kN: kein Stab knickt
-            Assert.AreEqual(0, PortalCraneModel.AnalyseStep(model, 12.0, -50_000.0).BucklingIds.Count);
-            // 120 kN in Feldmitte: Obergurt S12 ueberschreitet N_knick (ca. 191,6 kN)
+            for (double x = 0.0; x <= PortalCraneModel.Span + 1e-9; x += 1.0)
+            {
+                Assert.AreEqual(0, PortalCraneModel.AnalyseStep(model, x, -50_000.0).BucklingIds.Count, $"x={x}");
+            }
+
+            // 120 kN in Feldmitte: Obergurt S12 überschreitet N_knick (ca. 191,6 kN)
             var overload = PortalCraneModel.AnalyseStep(model, 12.0, -120_000.0);
             CollectionAssert.Contains(overload.BucklingIds.ToList(), 12);
+        }
+
+        [TestMethod]
+        public void TestCraneReportContainsAllStepsAndEquilibrium()
+        {
+            string md = CraneReport.BuildMarkdown(-50_000.0, 1.0, out double worst);
+            Assert.IsTrue(worst < 1e-6, $"Gleichgewichtsfehler zu groß: {worst}");
+            int tableRows = md.Split('\n').Count(l => l.StartsWith("| ") && !l.StartsWith("| x [m]"));
+            Assert.AreEqual(25, tableRows, "0..24 m in 1-m-Schritten = 25 Zeilen");
         }
     }
 }

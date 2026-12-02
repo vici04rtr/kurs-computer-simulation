@@ -1,16 +1,17 @@
 using System;
-using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using TrussFemSolver.Fem;
-using TrussFemSolver.Rendering;
+using TrussFemSolver.Geometry;
 
 namespace TrussFemSolver
 {
@@ -18,7 +19,34 @@ namespace TrussFemSolver
     {
         private enum ViewMode { Triangle, Cantilever, Crane }
 
+        // ---- Darstellung (Farben auf dunklem T03-Hintergrund) ----
+        private static SolidColorBrush Frozen(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
+        private static readonly SolidColorBrush TensionBrush = Frozen(60, 160, 255);   // Zug: blau
+        private static readonly SolidColorBrush CompressionBrush = Frozen(255, 80, 80); // Druck: rot
+        private static readonly SolidColorBrush BuckleBrushA = Frozen(255, 165, 0);     // Knicken: orange
+        private static readonly SolidColorBrush BuckleBrushB = Frozen(255, 235, 59);    // Knicken: gelb
+        private static readonly SolidColorBrush LoadBrush = Frozen(255, 32, 32);        // äußere Last: rot
+        private static readonly SolidColorBrush ReactionBrush = Frozen(50, 205, 50);    // Lagerreaktion: grün
+        private static readonly SolidColorBrush NodeBrush = Frozen(0, 210, 255);        // Knoten wie in T03
+
+        private const double ArrowMinPx = 30.0;      // kürzester Kraftpfeil
+        private const double ArrowMaxPx = 48.0;      // längster Kraftpfeil
+        private const double ArrowGapPx = 9.0;       // Abstand Pfeilspitze/-ende zum Knoten
+        private const double BlockCos = 0.906;       // cos(25°): Stab in dieser Richtung blockiert die Pfeilseite
+        private const double DimOffsetPx = 115.0;    // Abstand der Bemaßungslinien vom Tragwerk
+        private const double CanvasMarginX = 175.0;  // seitlicher Rand: Pfeile, Lager, Bemaßung samt Maßzahl
+        private const double CanvasMarginY = 135.0;  // vertikaler Rand: Pfeile, Lager, Bemaßung
+        private const double TrolleyHeightPx = 28.0; // Platz der Laufkatze über dem Lastangriffsknoten
+
         private const double TimerIntervalSeconds = 0.04;
+
+        private readonly Transform2D _transform = new();   // aus Termin 03
 
         private GlobalStiffnessMatrix? _currentModel;
         private FemSolution? _currentSolution;
@@ -28,9 +56,12 @@ namespace TrussFemSolver
         private CraneStepResult? _craneStep;
         private double _trolleyX;
         private bool _isPlaying;
+        private bool _draggingTrolley;
         private int _blinkCounter;
         private double _maxEquilibriumError;   // laufendes Maximum seit Start der Fahrt
         private readonly DispatcherTimer _timer;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private double _lastTickSeconds;
 
         private bool _suppressEvents;
         private string? _solverError;
@@ -44,6 +75,7 @@ namespace TrussFemSolver
 
             Loaded += (s, e) =>
             {
+                _lastTickSeconds = _clock.Elapsed.TotalSeconds;
                 _timer.Start();
                 RunSimulation();
             };
@@ -117,11 +149,11 @@ namespace TrussFemSolver
                 Text = "FEM-Berechnung nicht möglich:\n" + ex.Message +
                        "\n\nK_ff ist nicht symmetrisch positiv definit (Eigenwert 0 = Starrkörperbewegung).\n" +
                        "Lagerung prüfen bzw. Haken bei 'Singularitätstest' entfernen.",
-                Foreground = Brushes.Crimson,
+                Foreground = Brushes.OrangeRed,
                 FontSize = 15,
                 FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
-                Width = Math.Max(300, TrussCanvas.ActualWidth - 60)
+                Width = Math.Max(300.0, TrussCanvas.ActualWidth - 60.0)
             };
             Canvas.SetLeft(text, 30);
             Canvas.SetTop(text, 30);
@@ -131,7 +163,7 @@ namespace TrussFemSolver
             ReactionStatus.Text = "Auflagerkräfte: -";
             StressStatus.Text = "Max. Spannung: -";
             EquilibriumStatus.Text = "Cholesky fehlgeschlagen (Mechanismus)";
-            EquilibriumStatus.Foreground = Brushes.Red;
+            EquilibriumStatus.Foreground = Brushes.OrangeRed;
             CraneStatus.Visibility = Visibility.Collapsed;
         }
 
@@ -162,16 +194,17 @@ namespace TrussFemSolver
                 StressStatus.Text = $"Max. |sigma|: {maxStress / 1e6:F2} MPa";
             }
 
-            // Gleichgewicht
+            // Gleichgewicht (Invariante)
             if (_currentSolution.IsEquilibriumSatisfied)
             {
-                EquilibriumStatus.Text = $"Gleichgewicht OK (|ΣFx|={Math.Abs(_currentSolution.SumFx):E1}, |ΣFy|={Math.Abs(_currentSolution.SumFy):E1} N)";
-                EquilibriumStatus.Foreground = Brushes.ForestGreen;
+                EquilibriumStatus.Text =
+                    $"Gleichgewicht OK (|ΣFx| = {Math.Abs(_currentSolution.SumFx):E1} N, |ΣFy| = {Math.Abs(_currentSolution.SumFy):E1} N)";
+                EquilibriumStatus.Foreground = Brushes.LimeGreen;
             }
             else
             {
                 EquilibriumStatus.Text = $"Ungleichgewicht: dFx={_currentSolution.SumFx:E2}, dFy={_currentSolution.SumFy:E2}";
-                EquilibriumStatus.Foreground = Brushes.Red;
+                EquilibriumStatus.Foreground = Brushes.OrangeRed;
             }
 
             // Track A: Zusatzzeile
@@ -185,7 +218,7 @@ namespace TrussFemSolver
                     $"Laufkatze x = {_craneStep.X:F2} m | max. Zug {_craneStep.MaxTension / 1000.0:F1} kN (S{_craneStep.MaxTensionId}) | " +
                     $"max. Druck {_craneStep.MaxCompression / 1000.0:F1} kN (S{_craneStep.MaxCompressionId}) | {buckling} | " +
                     $"max. Gleichgewichtsfehler seit Start: {_maxEquilibriumError:E2} N";
-                CraneStatus.Foreground = _craneStep.BucklingIds.Count == 0 ? Brushes.Black : Brushes.DarkOrange;
+                CraneStatus.Foreground = _craneStep.BucklingIds.Count == 0 ? Brushes.LightGray : Brushes.Orange;
             }
             else
             {
@@ -194,91 +227,88 @@ namespace TrussFemSolver
         }
 
         // ------------------------------------------------------------------
-        // Zeichnen
+        // Zeichnen (T03-Frontend: Transform2D, VectorArrow, Auflagersymbole, Bemaßung)
         // ------------------------------------------------------------------
 
         private void RenderCanvas()
         {
             if (_currentModel == null || _currentSolution == null) return;
-            TrussCanvas.Children.Clear();
 
             double width = TrussCanvas.ActualWidth;
             double height = TrussCanvas.ActualHeight;
             if (width < 10 || height < 10) return;
 
+            TrussCanvas.Children.Clear();
+
+            var model = _currentModel;
+            var sol = _currentSolution;
             bool isCrane = CurrentMode == ViewMode.Crane;
 
-            // Bounding Box der Geometrie ermitteln
-            double minX = _currentModel.Nodes.Min(n => n.X);
-            double maxX = _currentModel.Nodes.Max(n => n.X);
-            double minY = _currentModel.Nodes.Min(n => n.Y);
-            double maxY = _currentModel.Nodes.Max(n => n.Y);
-
-            double spanX = Math.Max(maxX - minX, 1.0);
-            double spanY = Math.Max(maxY - minY, 1.0);
-
-            double padding = 80.0;
-            double scaleX = (width - 2 * padding) / spanX;
-            double scaleY = (height - 2 * padding) / spanY;
-            double scale = Math.Min(scaleX, scaleY);
-
-            // Koordinatentransformation: Physik (x, y) -> Canvas (ScreenX, ScreenY), Y-Achse nach oben
-            Point ToScreen(double px, double py)
-            {
-                double sx = padding + (px - minX) * scale + (width - 2 * padding - spanX * scale) / 2.0;
-                double sy = height - (padding + (py - minY) * scale + (height - 2 * padding - spanY * scale) / 2.0);
-                return new Point(sx, sy);
-            }
+            // 1. Welt -> Bildschirm (Transform2D aus T03, Y-Achse nach oben).
+            //    Bounding Box der UNVERFORMTEN Geometrie, damit die Ansicht bei Laständerung nicht springt.
+            _transform.MarginX = CanvasMarginX;
+            _transform.MarginY = CanvasMarginY;
+            _transform.Update(
+                model.Nodes.Min(n => n.X), model.Nodes.Max(n => n.X),
+                model.Nodes.Min(n => n.Y), model.Nodes.Max(n => n.Y),
+                width, height);
 
             double deformScale = DeformScaleSlider.Value;
-            var u = _currentSolution.Displacements;
+            var u = sol.Displacements;
 
-            Point DeformedPos(Node n) => ToScreen(n.X + u[n.DofX] * deformScale, n.Y + u[n.DofY] * deformScale);
+            Point DeformedPos(Node n) =>
+                _transform.WorldToScreen(n.X + u[n.DofX] * deformScale, n.Y + u[n.DofY] * deformScale);
 
-            // 1. Unverformtes System (grau gestrichelt)
-            foreach (var elem in _currentModel.Elements)
+            // 2. Bemaßungsketten nach DIN 406 (aus T03) – zuerst zeichnen, damit Pfeile darüber liegen
+            if (ChkDims.IsChecked == true) DrawDimensions(model);
+
+            // 3. Unverformtes System (grau gestrichelt)
+            if (ChkUndeformed.IsChecked == true)
             {
-                var p1 = ToScreen(elem.Node1.X, elem.Node1.Y);
-                var p2 = ToScreen(elem.Node2.X, elem.Node2.Y);
-
-                TrussCanvas.Children.Add(new Line
+                foreach (var elem in model.Elements)
                 {
-                    X1 = p1.X, Y1 = p1.Y,
-                    X2 = p2.X, Y2 = p2.Y,
-                    Stroke = Brushes.LightGray,
-                    StrokeThickness = 2,
-                    StrokeDashArray = new DoubleCollection { 4, 3 }
-                });
+                    var p1 = _transform.WorldToScreen(elem.Node1.X, elem.Node1.Y);
+                    var p2 = _transform.WorldToScreen(elem.Node2.X, elem.Node2.Y);
+
+                    TrussCanvas.Children.Add(new Line
+                    {
+                        X1 = p1.X, Y1 = p1.Y,
+                        X2 = p2.X, Y2 = p2.Y,
+                        Stroke = new SolidColorBrush(Color.FromRgb(110, 110, 110)),
+                        StrokeThickness = 2,
+                        StrokeDashArray = new DoubleCollection { 4, 3 }
+                    });
+                }
             }
 
-            // 2. Auflager-Symbole (Aufgabe 1.1) an den verformten Knotenpositionen
-            foreach (var node in _currentModel.Nodes)
+            // 4. Auflager-Symbole (Aufgabe 1.1) an den verformten Knotenpositionen
+            foreach (var node in model.Nodes)
             {
-                bool fx = _currentModel.FixedDofs.Contains(node.DofX);
-                bool fy = _currentModel.FixedDofs.Contains(node.DofY);
+                bool fx = model.FixedDofs.Contains(node.DofX);
+                bool fy = model.FixedDofs.Contains(node.DofY);
                 if (fx || fy) SupportSymbol.Draw(TrussCanvas, DeformedPos(node), fx, fy);
             }
 
-            // 3. Verformtes System: blau = Zug, rot = Druck, Strichstärke w = 2 + 3 |N| / N_max
-            double nMax = Math.Max(_currentSolution.ElementForces.Values.Select(Math.Abs).DefaultIfEmpty(0.0).Max(), 1e-9);
+            // 5. Verformtes System: blau = Zug, rot = Druck, Strichstärke w = 2 + 3 * |N| / N_max
+            double nMax = Math.Max(sol.ElementForces.Values.Select(Math.Abs).DefaultIfEmpty(0.0).Max(), 1e-9);
             bool blinkOn = (_blinkCounter / 6) % 2 == 0;
 
-            foreach (var elem in _currentModel.Elements)
+            foreach (var elem in model.Elements)
             {
                 var p1 = DeformedPos(elem.Node1);
                 var p2 = DeformedPos(elem.Node2);
 
-                double force = _currentSolution.ElementForces.GetValueOrDefault(elem.Id, 0.0);
+                double force = sol.ElementForces.GetValueOrDefault(elem.Id, 0.0);
                 bool buckled = elem.IsBuckling(force);
 
-                Brush color = force >= 0.0 ? Brushes.SteelBlue : Brushes.Crimson;
+                Brush color = force >= 0.0 ? TensionBrush : CompressionBrush;
                 double thickness = 2.0 + 3.0 * Math.Abs(force) / nMax;
 
                 if (buckled)
                 {
-                    // Warnanzeige: blinkt gelb/orange
-                    color = blinkOn ? Brushes.Orange : Brushes.Gold;
-                    thickness = 7;
+                    // Warnanzeige (A.4): Stab blinkt gelb/orange
+                    color = blinkOn ? BuckleBrushA : BuckleBrushB;
+                    thickness = 7.0;
                 }
 
                 TrussCanvas.Children.Add(new Line
@@ -286,64 +316,77 @@ namespace TrussFemSolver
                     X1 = p1.X, Y1 = p1.Y,
                     X2 = p2.X, Y2 = p2.Y,
                     Stroke = color,
-                    StrokeThickness = thickness
+                    StrokeThickness = thickness,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
                 });
 
-                // Kraftbeschriftung: bei kleinen Modellen an jedem Stab, beim Kran nur bei Knickgefahr
+                // Kraftbeschriftung in Stabmitte (T03-Labelstil); beim Kran nur bei Knickgefahr
                 if (!isCrane || buckled)
                 {
-                    var mid = new Point((p1.X + p2.X) / 2.0, (p1.Y + p2.Y) / 2.0);
-                    string label = buckled
-                        ? $"S{elem.Id}: {force / 1000.0:F1} kN ≥ N_knick {elem.ComputeEulerBucklingLoad() / 1000.0:F1} kN"
+                    string text = buckled
+                        ? $"S{elem.Id}: {force / 1000.0:F0} kN\n(≥ N_knick {elem.ComputeEulerBucklingLoad() / 1000.0:F0} kN)"
                         : $"S{elem.Id}: {force / 1000.0:F1} kN";
-                    var text = new TextBlock
+                    // Benachbarte Knickstäbe: Labels abwechselnd höher setzen, damit sie sich nicht überdecken
+                    double yShift = buckled ? 26.0 + (elem.Id % 2) * 32.0 : 12.0;
+
+                    var label = new TextBlock
                     {
-                        Text = label,
+                        Text = text,
+                        Foreground = buckled ? BuckleBrushA : color,
                         FontSize = 11,
                         FontWeight = FontWeights.Bold,
-                        Foreground = buckled ? Brushes.DarkOrange : color,
-                        Background = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255))
+                        TextAlignment = TextAlignment.Center,
+                        Background = new SolidColorBrush(Color.FromArgb(160, 20, 20, 20))
                     };
-                    Canvas.SetLeft(text, mid.X - 25);
-                    Canvas.SetTop(text, mid.Y - 15);
-                    TrussCanvas.Children.Add(text);
+                    label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    var mid = new Point((p1.X + p2.X) / 2.0, (p1.Y + p2.Y) / 2.0);
+                    Canvas.SetLeft(label, mid.X - label.DesiredSize.Width / 2.0);
+                    Canvas.SetTop(label, mid.Y - label.DesiredSize.Height / 2.0 - yShift);
+                    TrussCanvas.Children.Add(label);
                 }
             }
 
-            // 4. Laufkatze (Track A)
+            // 6. Laufkatze (Track A)
             if (isCrane && _craneStep != null)
             {
                 var (left, right, xi) = PortalCraneModel.LocateTrolley(_craneStep.X);
-                var pl = DeformedPos(_currentModel.Nodes[left]);
-                var pr = DeformedPos(_currentModel.Nodes[right]);
+                var pl = DeformedPos(model.Nodes[left]);
+                var pr = DeformedPos(model.Nodes[right]);
                 var pt = new Point(pl.X + (pr.X - pl.X) * xi, pl.Y + (pr.Y - pl.Y) * xi);
 
-                var body = new Rectangle { Width = 28, Height = 14, Fill = Brushes.DimGray, Stroke = Brushes.Black, StrokeThickness = 1 };
-                Canvas.SetLeft(body, pt.X - 14);
-                Canvas.SetTop(body, pt.Y - 24);
-                TrussCanvas.Children.Add(body);
-                foreach (double dx in new[] { -8.0, 8.0 })
+                var body = new Rectangle
                 {
-                    var wheel = new Ellipse { Width = 8, Height = 8, Fill = Brushes.Black };
+                    Width = 30, Height = 14,
+                    Fill = Brushes.Gainsboro, Stroke = Brushes.White, StrokeThickness = 1
+                };
+                Canvas.SetLeft(body, pt.X - 15);
+                Canvas.SetTop(body, pt.Y - 26);
+                TrussCanvas.Children.Add(body);
+
+                foreach (double dx in new[] { -9.0, 9.0 })
+                {
+                    var wheel = new Ellipse { Width = 8, Height = 8, Fill = Brushes.DimGray, Stroke = Brushes.White, StrokeThickness = 1 };
                     Canvas.SetLeft(wheel, pt.X + dx - 4);
-                    Canvas.SetTop(wheel, pt.Y - 10);
+                    Canvas.SetTop(wheel, pt.Y - 12);
                     TrussCanvas.Children.Add(wheel);
                 }
             }
 
-            // 5. Knoten einzeichnen
-            foreach (var node in _currentModel.Nodes)
+            // 7. Knoten (Optik wie T03: cyanfarbene Kreise, hellgrüne Labels)
+            foreach (var node in model.Nodes)
             {
                 var p = DeformedPos(node);
-                double r = isCrane ? 4 : 6;
+                double r = isCrane ? 5.0 : 7.0;
 
                 var circle = new Ellipse
                 {
-                    Width = 2 * r,
-                    Height = 2 * r,
-                    Fill = Brushes.DarkSlateGray,
+                    Width = r * 2,
+                    Height = r * 2,
+                    Fill = NodeBrush,
                     Stroke = Brushes.White,
-                    StrokeThickness = isCrane ? 1 : 2
+                    StrokeThickness = 1.5,
+                    Tag = node
                 };
                 Canvas.SetLeft(circle, p.X - r);
                 Canvas.SetTop(circle, p.Y - r);
@@ -353,32 +396,53 @@ namespace TrussFemSolver
                 {
                     var nodeLabel = new TextBlock
                     {
-                        Text = $"K{node.Id + 1}",
+                        Text = $"K{node.Id + 1} ({node.X:F2}; {node.Y:F2})",
+                        Foreground = Brushes.LightGreen,
                         FontSize = 10,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = Brushes.Black
+                        FontWeight = FontWeights.SemiBold
                     };
-                    Canvas.SetLeft(nodeLabel, p.X + 8);
-                    Canvas.SetTop(nodeLabel, p.Y - 15);
+                    Canvas.SetLeft(nodeLabel, p.X + 10);
+                    Canvas.SetTop(nodeLabel, p.Y - 28);
                     TrussCanvas.Children.Add(nodeLabel);
                 }
             }
 
-            // 6. Kraftpfeile (Aufgabe 1.1): rot = äußere Lasten, grün = Auflagerreaktionen
+            // 8. Kraftpfeile (Aufgabe 1.1): rot = äußere Lasten, grün = Auflagerreaktionen
             DrawForceArrows(DeformedPos);
+        }
+
+        /// <summary>Gesamtlänge und Gesamthöhe als DIN-406-Bemaßungsketten (VectorArrow aus T03).</summary>
+        private void DrawDimensions(GlobalStiffnessMatrix model)
+        {
+            double minX = model.Nodes.Min(n => n.X);
+            double maxX = model.Nodes.Max(n => n.X);
+            double minY = model.Nodes.Min(n => n.Y);
+            double maxY = model.Nodes.Max(n => n.Y);
+
+            Point pLeft = _transform.WorldToScreen(minX, minY);
+            Point pRight = _transform.WorldToScreen(maxX, minY);
+            VectorArrow.AddHorizontalDimensionLine(
+                TrussCanvas, pLeft, pRight, pLeft.Y + DimOffsetPx, $"{maxX - minX:F2} m");
+
+            Point pBottom = _transform.WorldToScreen(minX, minY);
+            Point pTop = _transform.WorldToScreen(minX, maxY);
+            VectorArrow.AddVerticalDimensionLine(
+                TrussCanvas, pBottom, pTop, pBottom.X - DimOffsetPx, $"{maxY - minY:F2} m");
         }
 
         private void DrawForceArrows(Func<Node, Point> deformedPos)
         {
             if (_currentModel == null || _currentSolution == null) return;
+            var model = _currentModel;
+            var sol = _currentSolution;
 
-            // Größte Kraftkomponente -> Pfeillängen normieren (36..80 px)
+            // Größte Kraftkomponente -> Pfeillängen normieren
             double fMax = 0.0;
-            for (int dof = 0; dof < _currentModel.TotalDofs; dof++)
+            for (int dof = 0; dof < model.TotalDofs; dof++)
             {
-                fMax = Math.Max(fMax, Math.Abs(_currentModel.ExternalForces[dof]));
+                fMax = Math.Max(fMax, Math.Abs(model.ExternalForces[dof]));
             }
-            foreach (var kv in _currentSolution.ReactionForces) fMax = Math.Max(fMax, Math.Abs(kv.Value));
+            foreach (var kv in sol.ReactionForces) fMax = Math.Max(fMax, Math.Abs(kv.Value));
             if (fMax < 1e-9) return;
 
             double threshold = 1e-6 * fMax; // Rundungsrauschen (z. B. 1e-12 N) nicht zeichnen
@@ -387,57 +451,91 @@ namespace TrussFemSolver
             {
                 if (Math.Abs(force) < threshold) return;
 
-                var node = _currentModel!.Nodes[dof / 2];
+                var node = model.Nodes[dof / 2];
                 bool horizontal = dof % 2 == 0;
-                var p = deformedPos(node);
+                Point p = deformedPos(node);
 
                 // Bildschirmrichtung der Kraft (Y-Achse zeigt am Bildschirm nach unten)
-                var dir = horizontal
+                Vector dir = horizontal
                     ? new Vector(Math.Sign(force), 0.0)
                     : new Vector(0.0, -Math.Sign(force));
 
-                double len = 36.0 + 44.0 * Math.Abs(force) / fMax;
-                Point head = p - dir * 9.0;       // Spitze knapp am Knoten
-                Point tail = head - dir * len;
+                // Bevorzugt kommt der Pfeil von außen auf den Knoten zu (Spitze am Knoten).
+                // Ist diese Seite durch einen Stab belegt, beginnt der Pfeil am Knoten und zeigt in Kraftrichtung.
+                Vector side = -dir;
+                bool towardNode = !IsSideBlocked(node, side, deformedPos);
+                if (!towardNode) side = dir;
 
-                VectorArrow.Draw(TrussCanvas, tail, head, brush, 2.5);
+                double gap = ArrowGapPx;
+                if (SideHasSupport(node, side)) gap += SupportSymbol.Clearance; // hinter dem Lagersymbol beginnen
+                if (CurrentMode == ViewMode.Crane && ReferenceEquals(brush, LoadBrush)) gap += TrolleyHeightPx; // über der Laufkatze
 
-                var label = new TextBlock
-                {
-                    Text = $"{Math.Abs(force) / 1000.0:F2} kN",
-                    FontSize = 11,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = brush,
-                    Background = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255))
-                };
-                Canvas.SetLeft(label, tail.X + (horizontal ? -14 : 6));
-                Canvas.SetTop(label, tail.Y + (horizontal ? -18 : -8));
-                TrussCanvas.Children.Add(label);
+                Point anchor = new Point(p.X + side.X * gap, p.Y + side.Y * gap);
+                double len = ArrowMinPx + (ArrowMaxPx - ArrowMinPx) * Math.Abs(force) / fMax;
+
+                VectorArrow.AddArrow(TrussCanvas, anchor, side, len, brush,
+                    $"{Math.Abs(force) / 1000.0:F2} kN", towardNode);
             }
 
-            for (int dof = 0; dof < _currentModel.TotalDofs; dof++)
+            for (int dof = 0; dof < model.TotalDofs; dof++)
             {
-                Arrow(dof, _currentModel.ExternalForces[dof], Brushes.Red);
+                Arrow(dof, model.ExternalForces[dof], LoadBrush);
             }
-            foreach (var kv in _currentSolution.ReactionForces)
+            foreach (var kv in sol.ReactionForces)
             {
-                Arrow(kv.Key, kv.Value, Brushes.ForestGreen);
+                Arrow(kv.Key, kv.Value, ReactionBrush);
             }
         }
 
+        /// <summary>Liegt in Richtung <paramref name="side"/> ab dem Knoten (±25°) ein Stab?</summary>
+        private bool IsSideBlocked(Node node, Vector side, Func<Node, Point> deformedPos)
+        {
+            Point p = deformedPos(node);
+            foreach (var elem in _currentModel!.Elements)
+            {
+                Node? other = ReferenceEquals(elem.Node1, node) ? elem.Node2
+                            : ReferenceEquals(elem.Node2, node) ? elem.Node1
+                            : null;
+                if (other == null) continue;
+
+                Vector v = deformedPos(other) - p;
+                if (v.Length < 1e-9) continue;
+                v.Normalize();
+                if (Vector.Multiply(v, side) > BlockCos) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Befindet sich auf der Seite <paramref name="side"/> des Knotens ein Lagersymbol?</summary>
+        private bool SideHasSupport(Node node, Vector side)
+        {
+            var fixedDofs = _currentModel!.FixedDofs;
+            bool fx = fixedDofs.Contains(node.DofX);
+            bool fy = fixedDofs.Contains(node.DofY);
+
+            // Dreieck-Lager (Y gesperrt) liegt unter dem Knoten, Horizontalführung (nur X gesperrt) links davon
+            if (fy && side.Y > 0.7) return true;
+            if (fx && !fy && side.X < -0.7) return true;
+            return false;
+        }
+
         // ------------------------------------------------------------------
-        // Wanderlast-Animation (Track A)
+        // Wanderlast-Animation und Maus (Track A)
         // ------------------------------------------------------------------
 
         private void Timer_Tick(object? sender, EventArgs e)
         {
             _blinkCounter++;
 
+            double now = _clock.Elapsed.TotalSeconds;
+            double dt = Math.Min(now - _lastTickSeconds, 0.2);
+            _lastTickSeconds = now;
+
             if (CurrentMode != ViewMode.Crane) return;
 
             if (_isPlaying)
             {
-                _trolleyX += SpeedSlider.Value * TimerIntervalSeconds;
+                _trolleyX += SpeedSlider.Value * dt;
                 if (_trolleyX > PortalCraneModel.Span)
                 {
                     _trolleyX = 0.0;
@@ -489,6 +587,37 @@ namespace TrussFemSolver
             if (SpeedText != null) SpeedText.Text = $"{SpeedSlider.Value:F1} m/s";
         }
 
+        // Laufkatze per Maus: Rücktransformation Bildschirm -> Welt (Transform2D.ScreenToWorld aus T03)
+        private void TrussCanvas_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (CurrentMode != ViewMode.Crane || e.LeftButton != MouseButtonState.Pressed) return;
+            _draggingTrolley = true;
+            TrussCanvas.CaptureMouse();
+            MoveTrolleyToMouse(e.GetPosition(TrussCanvas));
+        }
+
+        private void TrussCanvas_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_draggingTrolley) return;
+            MoveTrolleyToMouse(e.GetPosition(TrussCanvas));
+        }
+
+        private void TrussCanvas_MouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_draggingTrolley) return;
+            _draggingTrolley = false;
+            TrussCanvas.ReleaseMouseCapture();
+        }
+
+        private void MoveTrolleyToMouse(Point mouse)
+        {
+            var (xWorld, _) = _transform.ScreenToWorld(mouse.X, mouse.Y);
+            SetPlaying(false);
+            _trolleyX = Math.Clamp(xWorld, 0.0, PortalCraneModel.Span);
+            SetPositionSlider(_trolleyX);
+            RunSimulation();
+        }
+
         // ------------------------------------------------------------------
         // Bericht (Markdown) für Track A
         // ------------------------------------------------------------------
@@ -505,58 +634,16 @@ namespace TrussFemSolver
 
             try
             {
-                string md = BuildCraneReport(LoadSlider.Value * 1000.0, 0.5);
+                string md = CraneReport.BuildMarkdown(LoadSlider.Value * 1000.0, 0.5, out double worst);
                 File.WriteAllText(dlg.FileName, md, new UTF8Encoding(false));
-                MessageBox.Show(this, "Bericht gespeichert:\n" + dlg.FileName, "Export", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(this,
+                    $"Bericht gespeichert:\n{dlg.FileName}\n\nGrößter Gleichgewichtsfehler: {worst:E2} N",
+                    "Export", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
                 MessageBox.Show(this, "Export fehlgeschlagen: " + ex.Message, "Export", MessageBoxButton.OK, MessageBoxImage.Error);
             }
-        }
-
-        /// <summary>
-        /// Fährt die Laufkatze in Schritten dx von 0 bis 24 m ab, löst in jedem Schritt via Cholesky
-        /// und protokolliert Kräfte, Knicknachweis und die Gleichgewichtsinvariante.
-        /// </summary>
-        private static string BuildCraneReport(double fy, double dx)
-        {
-            var model = PortalCraneModel.Create();
-            var sb = new StringBuilder();
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
-
-            sb.AppendLine("# Track A – Messprotokoll Wanderlast (automatisch erzeugt)");
-            sb.AppendLine();
-            sb.AppendLine($"- Datum: {DateTime.Now:yyyy-MM-dd HH:mm}");
-            sb.AppendLine($"- Last: F = {fy / 1000.0:F1} kN (negativ = nach unten), Schrittweite {dx:F2} m");
-            sb.AppendLine($"- Knoten: {model.Nodes.Count}, Stäbe: {model.Elements.Count}");
-            sb.AppendLine($"- Rohr D = {PortalCraneModel.OuterDiameter * 1000:F0} mm, t = {PortalCraneModel.WallThickness * 1000:F0} mm, " +
-                          $"A = {PortalCraneModel.Area * 1e4:F3} cm², I = {PortalCraneModel.Inertia * 1e8:F2} cm⁴");
-            sb.AppendLine();
-            sb.AppendLine("| x [m] | u_max [mm] | N_max Zug [kN] (Stab) | N_min Druck [kN] (Stab) | max N/N_knick | Knicken | ΣFx [N] | ΣFy [N] |");
-            sb.AppendLine("|---:|---:|---:|---:|---:|:---:|---:|---:|");
-
-            double worst = 0.0;
-            int steps = (int)Math.Round(PortalCraneModel.Span / dx);
-            for (int i = 0; i <= steps; i++)
-            {
-                double x = i * dx;
-                var r = PortalCraneModel.AnalyseStep(model, x, fy);
-                worst = Math.Max(worst, Math.Max(Math.Abs(r.Solution.SumFx), Math.Abs(r.Solution.SumFy)));
-                sb.AppendLine(string.Format(inv,
-                    "| {0:F2} | {1:F3} | {2:F2} (S{3}) | {4:F2} (S{5}) | {6:F3} | {7} | {8:E2} | {9:E2} |",
-                    x, r.MaxDeflection * 1000.0,
-                    r.MaxTension / 1000.0, r.MaxTensionId,
-                    r.MaxCompression / 1000.0, r.MaxCompressionId,
-                    r.MaxUtilization,
-                    r.BucklingIds.Count == 0 ? "–" : string.Join(",", r.BucklingIds.Select(id => "S" + id)),
-                    r.Solution.SumFx, r.Solution.SumFy));
-            }
-
-            sb.AppendLine();
-            sb.AppendLine(string.Format(inv, "**Größter Gleichgewichtsfehler über alle {0} Laststellungen: {1:E3} N** ({2})",
-                steps + 1, worst, worst < 1e-9 ? "< 1e-9 N, Invariante erfüllt" : "ACHTUNG: > 1e-9 N"));
-            return sb.ToString();
         }
 
         // ------------------------------------------------------------------
@@ -577,12 +664,14 @@ namespace TrussFemSolver
                 LoadSlider.Value = -50;                 // F_Last = 50 kN laut Aufgabenblatt
                 DeformScaleSlider.Value = 100;          // Überhöhung 100x
                 SingularityCheck.IsChecked = false;
+                PositionSlider.Value = _trolleyX;
+                PositionText.Text = $"{_trolleyX:F2} m";
             }
             else
             {
                 LoadLabel.Text = "Punktlast F_y [kN]:";
                 LoadSlider.Value = -10;
-                DeformScaleSlider.Value = CurrentMode == ViewMode.Cantilever ? 100 : 1000;
+                DeformScaleSlider.Value = CurrentMode == ViewMode.Cantilever ? 30 : 1000;
                 SetPlaying(false);
             }
             LoadText.Text = $"{LoadSlider.Value:F1} kN";
@@ -610,6 +699,11 @@ namespace TrussFemSolver
         private void SingularityCheck_Changed(object sender, RoutedEventArgs e)
         {
             if (IsLoaded) RunSimulation();
+        }
+
+        private void DisplayOption_Changed(object sender, RoutedEventArgs e)
+        {
+            if (IsLoaded) RenderCanvas();
         }
 
         private void LoadSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
